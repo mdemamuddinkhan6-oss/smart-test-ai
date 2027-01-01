@@ -1,0 +1,6 @@
+{
+  "name": "SMART TEST AI",
+  "description": "Learn • Practice • Test • Improve — AI-powered student examination platform with Practice & Exam modes, Hindi + English OCR paper upload, live question bank, and performance analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

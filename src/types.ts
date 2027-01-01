@@ -1,0 +1,191 @@
+export type Difficulty = 'Easy' | 'Medium' | 'Hard';
+export type Language = 'English' | 'Hindi';
+export type TestMode = 'practice' | 'exam';
+export type ThemeMode = 'dark' | 'light';
+
+export interface Subject {
+  id: string;
+  name: string;
+  chapters: string[];
+  description?: string;
+  color: string;
+  isStarter?: boolean;
+}
+
+export interface Question {
+  id: string;
+  subjectId: string;
+  subject?: string;
+  chapter: string;
+  text: string;
+  options: [string, string, string, string];
+  /** 0-3 for A-D, or -1 if unverified / missing answer */
+  correctIndex: number;
+  explanation: string;
+  difficulty: Difficulty;
+  language: Language;
+  needsVerify?: boolean;
+  isStarter?: boolean;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CustomTestSet {
+  id: string;
+  name: string;
+  description: string;
+  subjectId: string; // 'all' or specific subject id
+  questionIds: string[];
+  questionCount: number;
+  mode: TestMode;
+  timerMinutes: number;
+  shuffleQuestions: boolean;
+  shuffleOptions: boolean;
+  createdAt: number;
+}
+
+export interface SessionQuestion {
+  id: string;
+  subjectId: string;
+  chapter: string;
+  text: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanation: string;
+  difficulty: Difficulty;
+  language: Language;
+  needsVerify?: boolean;
+}
+
+export interface ActiveTestSession {
+  id: string;
+  title: string;
+  mode: TestMode;
+  subjectId: string;
+  chapter?: string;
+  customTestSetId?: string;
+  questions: SessionQuestion[];
+  answers: Record<string, number>;
+  lockedIds: string[];
+  markedIds: string[];
+  currentIndex: number;
+  timerSeconds: number;
+  remainingSeconds: number;
+  elapsedSeconds: number;
+  shuffleQuestions: boolean;
+  shuffleOptions: boolean;
+  startedAt: number;
+}
+
+export interface QuestionResultItem {
+  questionId: string;
+  subjectId: string;
+  chapter: string;
+  text: string;
+  options: [string, string, string, string];
+  selectedIndex: number | null;
+  correctIndex: number;
+  explanation: string;
+  difficulty: Difficulty;
+  language: Language;
+  isCorrect: boolean;
+  isUnanswered: boolean;
+  needsVerify?: boolean;
+}
+
+export interface TestAttempt {
+  id: string;
+  title: string;
+  mode: TestMode;
+  subjectId: string;
+  customTestSetId?: string;
+  totalQuestions: number;
+  correctCount: number;
+  wrongCount: number;
+  unansweredCount: number;
+  verifyCount: number;
+  marks: number;
+  maxMarks: number;
+  percentage: number;
+  accuracy: number;
+  grade: string;
+  message: string;
+  timeTakenSeconds: number;
+  completedAt: number;
+  studentName: string;
+  items: QuestionResultItem[];
+}
+
+export interface MistakeRecord {
+  questionId: string;
+  subjectId: string;
+  chapter: string;
+  text: string;
+  options: [string, string, string, string];
+  selectedIndex: number;
+  correctIndex: number;
+  explanation: string;
+  difficulty: Difficulty;
+  language: Language;
+  wrongCount: number;
+  lastWrongAt: number;
+}
+
+export interface StudentProfile {
+  name: string;
+  targetExam: string;
+  preferredLanguage: Language;
+}
+
+export interface AppSettings {
+  theme: ThemeMode;
+  soundEnabled: boolean;
+  voiceEnabled: boolean;
+  autoAdvanceSeconds: number;
+  defaultMode: TestMode;
+}
+
+/** Local device storage for the student's own subjects, personal saved questions, history, mistakes, profile, and settings */
+export interface StudentLocalData {
+  version: number;
+  customSubjects: Subject[];
+  customQuestions: Question[];
+  attempts: TestAttempt[];
+  mistakes: MistakeRecord[];
+  profile: StudentProfile;
+  settings: AppSettings;
+}
+
+export type SyncState = 'connecting' | 'live' | 'offline';
+
+export interface FirestoreSyncStatus {
+  state: SyncState;
+  remoteQuestionCount: number;
+  remoteSubjectCount: number;
+  remoteTestSetCount: number;
+  lastSyncedAt: number | null;
+  errorMessage?: string;
+}
+
+export interface ParsedDraftQuestion {
+  tempId: string;
+  text: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanation: string;
+  difficulty: Difficulty;
+  language: Language;
+  needsVerify?: boolean;
+  issues: string[];
+  rawSource?: string;
+}
+
+export type AppView =
+  | 'dashboard'
+  | 'start-test'
+  | 'test-engine'
+  | 'result'
+  | 'mistakes'
+  | 'upload-paper'
+  | 'ai-generator'
+  | 'profile';

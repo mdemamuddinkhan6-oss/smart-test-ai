@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 dark:bg-[#050914] dark:text-slate-100 transition-colors duration-200;
+    min-height: 100vh;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono-num {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Subtle ambient navy + electric blue + purple mesh backdrop */
+.app-backdrop {
+  background-image:
+    radial-gradient(ellipse 75% 50% at 15% -10%, rgba(37, 99, 235, 0.08), transparent 60%),
+    radial-gradient(ellipse 60% 45% at 88% 5%, rgba(124, 58, 237, 0.07), transparent 55%);
+}
+
+.dark .app-backdrop {
+  background-image:
+    radial-gradient(ellipse 75% 50% at 15% -10%, rgba(37, 99, 235, 0.22), transparent 60%),
+    radial-gradient(ellipse 65% 45% at 90% 5%, rgba(124, 58, 237, 0.18), transparent 55%),
+    radial-gradient(ellipse 50% 40% at 50% 100%, rgba(56, 189, 248, 0.07), transparent 60%);
+}
+
+/* Single-level glass surface cards */
+.glass-card {
+  @apply bg-white/90 dark:bg-[#0c1428]/80 backdrop-blur-md border border-slate-200/90 dark:border-slate-800/80 shadow-sm dark:shadow-[0_1px_0_0_rgba(148,163,184,0.06)_inset];
+}
+
+.glass-card-glow {
+  @apply bg-white/95 dark:bg-[#0d162c]/85 backdrop-blur-md border border-blue-200/70 dark:border-blue-500/25 shadow-[0_8px_30px_-14px_rgba(37,99,235,0.2)] dark:shadow-[0_8px_32px_-12px_rgba(59,130,246,0.28)];
+}
+
+.brand-gradient-text {
+  @apply bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 dark:from-sky-400 dark:via-blue-400 dark:to-purple-400 bg-clip-text text-transparent;
+}
+
+.brand-gradient-bg {
+  @apply bg-gradient-to-r from-blue-600 via-indigo-600 to-purple-600 hover:from-blue-500 hover:via-indigo-500 hover:to-purple-500;
+}
+
+/* Subtle motion keyframes (compositor-only) */
+@keyframes fadeSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fadeSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-in {
+    animation: none;
+  }
+}
+
+/* Refined scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.35);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.55);
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(100, 116, 139, 0.35);
+}
