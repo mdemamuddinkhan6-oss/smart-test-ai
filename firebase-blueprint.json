@@ -105,6 +105,25 @@
         "createdAt": { "type": "number" }
       },
       "required": ["name", "mode"]
+    },
+    "Video": {
+      "title": "Video",
+      "description": "Educational YouTube or direct video resource attached to a class and subject.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "className": { "type": "string", "maxLength": 120 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "maxLength": 120 },
+        "subjectId": { "type": "string", "maxLength": 128 },
+        "thumbnailUrl": { "type": "string", "maxLength": 500000 },
+        "videoUrl": { "type": "string", "maxLength": 1000 },
+        "youtubeUrl": { "type": "string", "maxLength": 1000 },
+        "order": { "type": "integer" },
+        "visible": { "type": "boolean" }
+      },
+      "required": ["title"]
     }
   },
   "firestore": {
@@ -131,6 +150,10 @@
     "/testSets/{testSetId}": {
       "schema": { "$ref": "#/entities/TestSet" },
       "description": "Publicly readable curated test sets."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/Video" },
+      "description": "Publicly readable educational videos linked to classes and subjects."
     }
   }
 }

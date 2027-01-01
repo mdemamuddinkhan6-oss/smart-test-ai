@@ -10,6 +10,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const GEMINI_MODEL = 'gemini-helium';
+const GEMINI_TTS_MODEL = 'gemini-3.8-flash-lite-tts';
 
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -20,6 +21,26 @@ function getGeminiClient(): GoogleGenAI | null {
     apiKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
+}
+
+let cachedAudioClientKey = '';
+let cachedAudioClient: GoogleGenAI | null = null;
+
+function getAudioGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  if (!cachedAudioClient || cachedAudioClientKey !== apiKey) {
+    cachedAudioClientKey = apiKey;
+    // Audio transcription and TTS require v1beta (SDK 3.0+ defaults to v1).
+    cachedAudioClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedAudioClient;
 }
 
 function getFriendlyErrorMessage(err: unknown): { status: number; code: string; message: string } {
@@ -151,11 +172,87 @@ async function startServer() {
     const configured = Boolean(getGeminiClient());
     res.json({
       configured,
+      ttsConfigured: configured,
+      ttsVoice: 'Charon',
+      ttsModel: GEMINI_TTS_MODEL,
       model: GEMINI_MODEL,
       message: configured
-        ? 'Gemini API is connected on the server and ready to generate questions.'
-        : 'GEMINI_API_KEY is not configured on the server yet. Manual tests, bulk import, PDF/OCR upload, and all offline features work normally.',
+        ? 'Gemini API is connected on the server and ready to generate questions and Charon voiceover.'
+        : 'GEMINI_API_KEY is not configured on the server yet. Manual tests, bulk import, PDF/OCR upload, and offline features work normally.',
     });
+  });
+
+  app.post('/api/tts', async (req, res) => {
+    const audioAi = getAudioGeminiClient();
+    if (!audioAi) {
+      res.status(503).json({
+        code: 'NOT_CONFIGURED',
+        error: 'Gemini TTS is unavailable because GEMINI_API_KEY is not configured on the server.',
+      });
+      return;
+    }
+
+    try {
+      const body = req.body ?? {};
+      const text = typeof body.text === 'string' ? body.text.trim().slice(0, 1500) : '';
+      if (!text) {
+        res.status(400).json({ code: 'INVALID_INPUT', error: 'Text is required for speech synthesis.' });
+        return;
+      }
+
+      const language = body.language === 'English' ? 'en-US' : 'hi-IN';
+      const style =
+        typeof body.style === 'string' && body.style.trim()
+          ? body.style.trim().slice(0, 160)
+          : language === 'hi-IN'
+            ? 'Clear, steady, articulate Hindi educational narrator'
+            : 'Clear, steady, articulate English educational narrator';
+
+      const interaction = await audioAi.interactions.create({
+        model: GEMINI_TTS_MODEL,
+        input: [
+          {
+            type: 'text',
+            text,
+            annotations: [
+              {
+                type: 'speech_metadata',
+                style,
+              },
+            ],
+          },
+        ],
+        response_format: { type: 'audio' },
+        generation_config: {
+          speech_config: [
+            {
+              language,
+              voice: 'Charon',
+            },
+          ],
+        },
+        store: false,
+      });
+
+      const audio = interaction.output_audio;
+      if (!audio?.data) {
+        res.status(502).json({
+          code: 'EMPTY_AUDIO',
+          error: 'Gemini TTS did not return audio data.',
+        });
+        return;
+      }
+
+      res.json({
+        audioBase64: audio.data,
+        mimeType: audio.mime_type || 'audio/wav',
+        voice: 'Gemini Charon',
+        model: GEMINI_TTS_MODEL,
+      });
+    } catch (err) {
+      const info = getFriendlyErrorMessage(err);
+      res.status(info.status).json({ code: info.code, error: info.message });
+    }
   });
 
   app.post('/api/ai/generate-questions', async (req, res) => {

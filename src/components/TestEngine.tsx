@@ -339,35 +339,37 @@ export const TestEngine: React.FC<TestEngineProps> = ({ onNavigate }) => {
       </div>
 
       {/* Question Card */}
-      <div className="glass-card rounded-2xl p-5 sm:p-8 space-y-6">
-        <div className="flex items-start justify-between gap-4">
-          <div className="space-y-2">
-            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-              {currentQ.chapter} · {currentQ.language}
-              {currentQ.needsVerify ? ' · Verify answer' : ''}
-            </p>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white leading-snug tracking-tight">
-              <span className="font-mono-num text-blue-600 dark:text-sky-400 mr-2.5">
-                Q{session.currentIndex + 1}.
-              </span>
-              {currentQ.text}
-            </h1>
-          </div>
+      <div className="glass-card rounded-2xl p-4 sm:p-8 space-y-6">
+        <div className="rounded-2xl p-5 sm:p-6 bg-gradient-to-br from-[#0b132b] via-[#131d42] to-[#1f1646] border border-indigo-400/35 shadow-lg text-white">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-2 min-w-0">
+              <p className="text-xs font-semibold text-sky-300/90">
+                {currentQ.chapter} · {currentQ.language}
+                {currentQ.needsVerify ? ' · Verify answer' : ''}
+              </p>
+              <h1 className="text-lg sm:text-2xl font-bold text-white leading-snug tracking-tight">
+                <span className="font-mono-num text-sky-300 mr-2">
+                  Q{session.currentIndex + 1}.
+                </span>
+                {currentQ.text}
+              </h1>
+            </div>
 
-          {!isPractice && (
-            <button
-              type="button"
-              onClick={toggleMarkReview}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors shrink-0 ${
-                isMarked
-                  ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                  : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-amber-400'
-              }`}
-            >
-              <Flag className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">{isMarked ? 'Marked' : 'Review'}</span>
-            </button>
-          )}
+            {!isPractice && (
+              <button
+                type="button"
+                onClick={toggleMarkReview}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium border transition-colors shrink-0 ${
+                  isMarked
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                    : 'border-white/20 text-slate-200 hover:border-amber-400'
+                }`}
+              >
+                <Flag className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">{isMarked ? 'Marked' : 'Review'}</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Options A-D — distinct colored card styles in idle state; green correct / red wrong when revealed */}

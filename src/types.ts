@@ -27,6 +27,20 @@ export interface BannerItem {
   visible: boolean;
 }
 
+export interface VideoItem {
+  id: string;
+  title: string;
+  className?: string;
+  classId?: string;
+  subject?: string;
+  subjectId?: string;
+  thumbnailUrl?: string;
+  videoUrl?: string;
+  youtubeUrl?: string;
+  order: number;
+  visible: boolean;
+}
+
 export interface Subject {
   id: string;
   name: string;
@@ -173,6 +187,9 @@ export interface AppSettings {
   voiceEnabled: boolean;
   autoAdvanceSeconds: number;
   defaultMode: TestMode;
+  pdfIncludeAnswers: boolean;
+  showVideosInClass: boolean;
+  backgroundMusicEnabled: boolean;
 }
 
 /** Local device storage for the student's own subjects, personal saved questions, history, mistakes, profile, and settings */
@@ -195,6 +212,7 @@ export interface FirestoreSyncStatus {
   remoteTestSetCount: number;
   remoteClassCount?: number;
   remoteBannerCount?: number;
+  remoteVideoCount?: number;
   lastSyncedAt: number | null;
   errorMessage?: string;
 }
@@ -221,4 +239,5 @@ export type AppView =
   | 'mistakes'
   | 'upload-paper'
   | 'ai-generator'
+  | 'video-generator'
   | 'profile';

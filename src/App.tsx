@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   AlertCircle,
   Cloud,
   CloudOff,
   FileUp,
+  Film,
   Home,
   Menu,
   Moon,
@@ -27,16 +28,18 @@ import { StartTestView } from './components/StartTestView';
 import { TestEngine } from './components/TestEngine';
 import { ToastContainer } from './components/Toast';
 import { UploadPaperView } from './components/UploadPaperView';
+import { VideoGeneratorView } from './components/VideoGeneratorView';
 import { StoreProvider, useStore } from './context/StoreContext';
 import type { AppView } from './types';
 
 const NAV_ITEMS: Array<{ id: AppView; label: string; icon: React.FC<{ className?: string }> }> = [
   { id: 'dashboard', label: 'Dashboard', icon: Home },
   { id: 'start-test', label: 'Start Test', icon: Play },
+  { id: 'video-generator', label: 'Video Generator', icon: Film },
   { id: 'upload-paper', label: 'Upload Paper', icon: FileUp },
   { id: 'ai-generator', label: 'AI Generator', icon: Sparkles },
   { id: 'mistakes', label: 'My Mistakes', icon: AlertCircle },
-  { id: 'profile', label: 'Profile & History', icon: User },
+  { id: 'profile', label: 'Profile & Settings', icon: User },
 ];
 
 const VIEW_TITLES: Record<AppView, string> = {
@@ -48,49 +51,216 @@ const VIEW_TITLES: Record<AppView, string> = {
   mistakes: 'My Mistakes',
   'upload-paper': 'Upload Question Paper',
   'ai-generator': 'AI Question Generator',
-  profile: 'Profile & History',
+  'video-generator': 'Question Video Generator',
+  profile: 'Profile & Settings',
 };
 
+const VALID_VIEWS = new Set<AppView>([
+  'dashboard',
+  'class-detail',
+  'start-test',
+  'test-engine',
+  'result',
+  'mistakes',
+  'upload-paper',
+  'ai-generator',
+  'video-generator',
+  'profile',
+]);
+
+interface NavHistoryState {
+  view: AppView;
+  selectedClassId: string;
+  quickClassId: string;
+  quickSubjectId: string;
+  quickVideoClassId: string;
+}
+
+function parseNavStateFromUrl(hasActiveSession: boolean): NavHistoryState {
+  const defaults: NavHistoryState = {
+    view: 'dashboard',
+    selectedClassId: 'class-9',
+    quickClassId: 'all',
+    quickSubjectId: 'all',
+    quickVideoClassId: 'all',
+  };
+  if (typeof window === 'undefined') return defaults;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const v = params.get('v') as AppView | null;
+    const c = params.get('c');
+    if (v && VALID_VIEWS.has(v)) {
+      if (v === 'test-engine' && !hasActiveSession) {
+        defaults.view = 'dashboard';
+      } else if (v === 'result') {
+        defaults.view = 'dashboard';
+      } else {
+        defaults.view = v;
+      }
+    }
+    if (c) {
+      defaults.selectedClassId = c;
+      if (defaults.view === 'video-generator') {
+        defaults.quickVideoClassId = c;
+      }
+    }
+  } catch {
+    // ignore malformed URL parameters
+  }
+  return defaults;
+}
+
+function buildSearchUrl(state: NavHistoryState): string {
+  if (typeof window === 'undefined') return '';
+  const url = new URL(window.location.href);
+  if (state.view === 'dashboard') {
+    url.searchParams.delete('v');
+    url.searchParams.delete('c');
+  } else {
+    url.searchParams.set('v', state.view);
+    if (state.view === 'class-detail') {
+      url.searchParams.set('c', state.selectedClassId);
+    } else if (state.view === 'video-generator' && state.quickVideoClassId !== 'all') {
+      url.searchParams.set('c', state.quickVideoClassId);
+    } else {
+      url.searchParams.delete('c');
+    }
+  }
+  return `${url.pathname}${url.search}${url.hash}`;
+}
+
 const AppShell: React.FC = () => {
-  const { store, syncStatus, refreshQuestionBank, lastResult, setLastResult, toggleTheme, updateSettings, pushToast } =
-    useStore();
-  const [view, setView] = useState<AppView>('dashboard');
-  const [selectedClassId, setSelectedClassId] = useState<string>('class-9');
-  const [quickClassId, setQuickClassId] = useState<string>('all');
-  const [quickSubjectId, setQuickSubjectId] = useState<string>('all');
+  const {
+    store,
+    syncStatus,
+    refreshQuestionBank,
+    activeSession,
+    lastResult,
+    setLastResult,
+    toggleTheme,
+    updateSettings,
+    pushToast,
+  } = useStore();
+
+  const [navState, setNavState] = useState<NavHistoryState>(() =>
+    parseNavStateFromUrl(Boolean(activeSession))
+  );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [syncingManual, setSyncingManual] = useState(false);
 
-  const navigate = (nextView: AppView) => {
-    setView(nextView);
+  // Initialize browser history state on first mount and listen for phone Back button
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    window.history.replaceState(navState, '', buildSearchUrl(navState));
+
+    const handlePopState = (event: PopStateEvent) => {
+      const incoming = event.state as Partial<NavHistoryState> | null;
+      if (incoming && incoming.view && VALID_VIEWS.has(incoming.view)) {
+        setNavState({
+          view: incoming.view,
+          selectedClassId: incoming.selectedClassId || 'class-9',
+          quickClassId: incoming.quickClassId || 'all',
+          quickSubjectId: incoming.quickSubjectId || 'all',
+          quickVideoClassId: incoming.quickVideoClassId || 'all',
+        });
+      } else {
+        setNavState(parseNavStateFromUrl(Boolean(activeSession)));
+      }
+      setMobileMenuOpen(false);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const commitNavigation = useCallback((next: NavHistoryState) => {
+    setNavState((prev) => {
+      const sameTarget =
+        prev.view === next.view &&
+        prev.selectedClassId === next.selectedClassId &&
+        prev.quickClassId === next.quickClassId &&
+        prev.quickSubjectId === next.quickSubjectId &&
+        prev.quickVideoClassId === next.quickVideoClassId;
+      if (!sameTarget && typeof window !== 'undefined') {
+        window.history.pushState(next, '', buildSearchUrl(next));
+      }
+      return next;
+    });
     setMobileMenuOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  }, []);
 
-  const handleOpenClass = (classId: string) => {
-    setSelectedClassId(classId);
-    navigate('class-detail');
-  };
+  const navigate = useCallback(
+    (nextView: AppView) => {
+      commitNavigation({
+        ...navState,
+        view: nextView,
+      });
+    },
+    [commitNavigation, navState]
+  );
 
-  const handleStartQuickSubject = (subjectId: string) => {
-    setQuickClassId('all');
-    setQuickSubjectId(subjectId);
-    navigate('start-test');
-  };
+  const handleOpenClass = useCallback(
+    (classId: string) => {
+      commitNavigation({
+        ...navState,
+        view: 'class-detail',
+        selectedClassId: classId,
+      });
+    },
+    [commitNavigation, navState]
+  );
 
-  const handleConfigureClassTest = (options: { classId?: string; subjectId?: string }) => {
-    setQuickClassId(options.classId || 'all');
-    setQuickSubjectId(options.subjectId || 'all');
-    navigate('start-test');
-  };
+  const handleStartQuickSubject = useCallback(
+    (subjectId: string) => {
+      commitNavigation({
+        ...navState,
+        view: 'start-test',
+        quickClassId: 'all',
+        quickSubjectId: subjectId,
+      });
+    },
+    [commitNavigation, navState]
+  );
 
-  const handleViewAttempt = (attemptId: string) => {
-    const found = store.attempts.find((a) => a.id === attemptId);
-    if (found) {
-      setLastResult(found);
-      navigate('result');
-    }
-  };
+  const handleConfigureClassTest = useCallback(
+    (options: { classId?: string; subjectId?: string }) => {
+      commitNavigation({
+        ...navState,
+        view: 'start-test',
+        quickClassId: options.classId || 'all',
+        quickSubjectId: options.subjectId || 'all',
+      });
+    },
+    [commitNavigation, navState]
+  );
+
+  const handleOpenVideoGenerator = useCallback(
+    (classId?: string) => {
+      commitNavigation({
+        ...navState,
+        view: 'video-generator',
+        quickVideoClassId: classId || 'all',
+      });
+    },
+    [commitNavigation, navState]
+  );
+
+  const handleViewAttempt = useCallback(
+    (attemptId: string) => {
+      const found = store.attempts.find((a) => a.id === attemptId);
+      if (found) {
+        setLastResult(found);
+        commitNavigation({
+          ...navState,
+          view: 'result',
+        });
+      }
+    },
+    [store.attempts, setLastResult, commitNavigation, navState]
+  );
 
   const handleManualSync = async () => {
     setSyncingManual(true);
@@ -99,6 +269,7 @@ const AppShell: React.FC = () => {
     pushToast('info', 'Question bank refreshed.');
   };
 
+  const { view, selectedClassId, quickClassId, quickSubjectId, quickVideoClassId } = navState;
   const inTestEngine = view === 'test-engine';
 
   const syncLabel =
@@ -109,7 +280,7 @@ const AppShell: React.FC = () => {
         : 'Offline fallback active';
 
   return (
-    <div className="min-h-screen app-backdrop flex">
+    <div className="min-h-screen app-backdrop flex overflow-x-hidden">
       {/* Desktop Sidebar */}
       {!inTestEngine && (
         <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white/85 dark:bg-[#080f22]/90 backdrop-blur-xl border-r border-slate-200/80 dark:border-slate-800/80 z-30">
@@ -316,17 +487,17 @@ const AppShell: React.FC = () => {
       <div className={`flex-1 flex flex-col min-w-0 ${!inTestEngine ? 'lg:pl-64' : ''}`}>
         {/* Top Header */}
         {!inTestEngine && (
-          <header className="sticky top-0 z-20 h-14 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 bg-white/80 dark:bg-[#060b19]/80 backdrop-blur-lg border-b border-slate-200/75 dark:border-slate-800/75">
-            <div className="flex items-center gap-3 min-w-0">
+          <header className="sticky top-0 z-20 h-14 px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-4 bg-white/80 dark:bg-[#060b19]/80 backdrop-blur-lg border-b border-slate-200/75 dark:border-slate-800/75">
+            <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
-                className="lg:hidden p-2 -ml-2 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="lg:hidden p-2 -ml-1 rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 shrink-0"
                 aria-label="Open menu"
               >
                 <Menu className="w-5 h-5" />
               </button>
-              <span className="lg:hidden">
+              <span className="lg:hidden truncate">
                 <Logo />
               </span>
               <span className="hidden lg:inline text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
@@ -334,7 +505,7 @@ const AppShell: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <button
                 type="button"
                 onClick={handleManualSync}
@@ -368,7 +539,7 @@ const AppShell: React.FC = () => {
               <button
                 type="button"
                 onClick={() => navigate('start-test')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white brand-gradient-bg transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white brand-gradient-bg transition-colors whitespace-nowrap"
               >
                 <Play className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Start Test</span>
@@ -377,7 +548,7 @@ const AppShell: React.FC = () => {
           </header>
         )}
 
-        <main className="flex-1 px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-20 lg:pb-10 w-full max-w-7xl mx-auto">
+        <main className="flex-1 px-3 sm:px-6 lg:px-8 py-5 sm:py-8 pb-20 lg:pb-10 w-full max-w-7xl mx-auto min-w-0">
           {view === 'dashboard' && (
             <HomeDashboard
               onNavigate={navigate}
@@ -391,6 +562,7 @@ const AppShell: React.FC = () => {
               classId={selectedClassId}
               onNavigate={navigate}
               onConfigureTest={handleConfigureClassTest}
+              onGenerateVideo={handleOpenVideoGenerator}
             />
           )}
           {view === 'start-test' && (
@@ -406,16 +578,30 @@ const AppShell: React.FC = () => {
           {view === 'mistakes' && <MistakesView onNavigate={navigate} />}
           {view === 'upload-paper' && <UploadPaperView onNavigate={navigate} />}
           {view === 'ai-generator' && <AiGeneratorView onNavigate={navigate} />}
+          {view === 'video-generator' && (
+            <VideoGeneratorView
+              key={quickVideoClassId}
+              initialClassId={quickVideoClassId}
+            />
+          )}
           {view === 'profile' && <ProfileView onViewAttempt={handleViewAttempt} />}
+
+          {!inTestEngine && (
+            <footer className="mt-10 pt-5 border-t border-slate-200/70 dark:border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+              <span>SMART TEST AI · Learn • Practice • Test • Improve</span>
+              <span className="font-semibold text-slate-700 dark:text-slate-300">Developer: EZAAN</span>
+            </footer>
+          )}
         </main>
       </div>
 
       {/* Compact Mobile Bottom Navigation */}
       {!inTestEngine && (
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-20 h-14 bg-white/95 dark:bg-[#080f22]/95 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center px-1">
+        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-20 h-14 bg-white/95 dark:bg-[#080f22]/95 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800 grid grid-cols-6 items-center px-0.5">
           {([
             { id: 'dashboard', label: 'Home', icon: Home },
             { id: 'start-test', label: 'Test', icon: Play },
+            { id: 'video-generator', label: 'Video', icon: Film },
             { id: 'upload-paper', label: 'Upload', icon: FileUp },
             { id: 'ai-generator', label: 'AI', icon: Sparkles },
             { id: 'mistakes', label: 'Mistakes', icon: AlertCircle },
@@ -427,12 +613,12 @@ const AppShell: React.FC = () => {
                 key={item.id}
                 type="button"
                 onClick={() => navigate(item.id)}
-                className={`flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium transition-colors ${
+                className={`min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium transition-colors ${
                   active ? 'text-blue-600 dark:text-sky-400' : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                <span>{item.label}</span>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate max-w-full px-0.5">{item.label}</span>
               </button>
             );
           })}

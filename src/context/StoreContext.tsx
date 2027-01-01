@@ -19,6 +19,7 @@ import type {
   Subject,
   TestAttempt,
   TestMode,
+  VideoItem,
 } from '../types';
 import { uid } from '../utils/crypto';
 import { detectLanguage, normalizeDifficulty, normalizeQuestionKey } from '../utils/questionParser';
@@ -31,6 +32,8 @@ const SESSION_KEY = 'smart_test_ai_active_session_v1';
 export interface AiStatus {
   checked: boolean;
   configured: boolean;
+  ttsConfigured?: boolean;
+  ttsVoice?: string;
   model: string;
   message: string;
 }
@@ -68,6 +71,9 @@ function createDefaultLocalData(): StudentLocalData {
       voiceEnabled: false,
       autoAdvanceSeconds: 1.5,
       defaultMode: 'practice',
+      pdfIncludeAnswers: true,
+      showVideosInClass: true,
+      backgroundMusicEnabled: true,
     },
   };
 }
@@ -212,6 +218,49 @@ function parseRemoteBanner(docId: string, data: Record<string, unknown>, idx: nu
     linkUrl: typeof data.linkUrl === 'string' ? data.linkUrl.trim() : undefined,
     className: typeof data.className === 'string' ? data.className.trim() : undefined,
     classId: typeof data.classId === 'string' ? data.classId.trim() : undefined,
+    order,
+    visible: data.visible !== false,
+  };
+}
+
+function parseRemoteVideo(docId: string, data: Record<string, unknown>, idx: number): VideoItem | null {
+  const title =
+    typeof data.title === 'string'
+      ? data.title.trim()
+      : typeof data.name === 'string'
+        ? data.name.trim()
+        : '';
+  const videoUrl = typeof data.videoUrl === 'string' ? data.videoUrl.trim() : typeof data.url === 'string' ? data.url.trim() : '';
+  const youtubeUrl = typeof data.youtubeUrl === 'string' ? data.youtubeUrl.trim() : '';
+  if (!title && !videoUrl && !youtubeUrl) return null;
+
+  const rawThumb =
+    typeof data.thumbnailUrl === 'string'
+      ? data.thumbnailUrl.trim()
+      : typeof data.thumbnail === 'string'
+        ? data.thumbnail.trim()
+        : typeof data.imageUrl === 'string'
+          ? data.imageUrl.trim()
+          : '';
+
+  const order =
+    typeof data.order === 'number' && Number.isFinite(data.order) ? data.order : 100 + idx;
+
+  return {
+    id: typeof data.id === 'string' && data.id.trim() ? data.id.trim() : docId,
+    title: title || 'Class Video',
+    className:
+      typeof data.className === 'string' && data.className.trim()
+        ? data.className.trim()
+        : typeof data.class === 'string' && data.class.trim()
+          ? data.class.trim()
+          : undefined,
+    classId: typeof data.classId === 'string' && data.classId.trim() ? data.classId.trim() : undefined,
+    subject: typeof data.subject === 'string' && data.subject.trim() ? data.subject.trim() : undefined,
+    subjectId: typeof data.subjectId === 'string' && data.subjectId.trim() ? data.subjectId.trim() : undefined,
+    thumbnailUrl: rawThumb || undefined,
+    videoUrl: videoUrl || undefined,
+    youtubeUrl: youtubeUrl || undefined,
     order,
     visible: data.visible !== false,
   };
@@ -393,6 +442,7 @@ function parseRemoteTestSet(
 export interface StoreView {
   classes: ClassItem[];
   banners: BannerItem[];
+  videos: VideoItem[];
   subjects: Subject[];
   questions: Question[];
   customTestSets: CustomTestSet[];
@@ -448,6 +498,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Remote Firestore read-only snapshots
   const [remoteClasses, setRemoteClasses] = useState<ClassItem[]>([]);
   const [remoteBanners, setRemoteBanners] = useState<BannerItem[]>([]);
+  const [remoteVideos, setRemoteVideos] = useState<VideoItem[]>([]);
   const [remoteSubjects, setRemoteSubjects] = useState<Subject[]>([]);
   const [remoteChapters, setRemoteChapters] = useState<RawChapterDoc[]>([]);
   const [remoteRawQuestions, setRemoteRawQuestions] = useState<Array<{ id: string; data: Record<string, unknown> }>>([]);
@@ -460,12 +511,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     remoteTestSetCount: 0,
     remoteClassCount: 0,
     remoteBannerCount: 0,
+    remoteVideoCount: 0,
     lastSyncedAt: null,
   });
 
   const [aiStatus, setAiStatus] = useState<AiStatus>({
     checked: false,
     configured: false,
+    ttsConfigured: false,
+    ttsVoice: 'Charon',
     model: 'gemini-helium',
     message: 'Checking AI availability...',
   });
@@ -542,6 +596,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setAiStatus({
         checked: true,
         configured: Boolean(data.configured),
+        ttsConfigured: Boolean(data.ttsConfigured ?? data.configured),
+        ttsVoice: data.ttsVoice || 'Charon',
         model: data.model || 'gemini-helium',
         message: data.message || '',
       });
@@ -549,9 +605,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       setAiStatus({
         checked: true,
         configured: false,
+        ttsConfigured: false,
+        ttsVoice: 'Browser Hindi (fallback)',
         model: 'gemini-helium',
         message:
-          'AI Question Generator requires the backend server (not available on static hosting). All tests, Practice/Exam modes, PDF/OCR paper upload, and live question bank sync work normally.',
+          'AI Question Generator and Gemini Charon TTS require the backend server (unavailable on static hosting). Tests, PDF download, Video Generator (caption mode), OCR upload, and live question bank sync work normally.',
       });
     }
   }, []);
@@ -563,9 +621,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // One-time getDocs refresh (also acts as explicit fallback/sync button)
   const refreshQuestionBank = useCallback(async () => {
     try {
-      const [clsSnap, banSnap, subSnap, chapSnap, qSnap, tsSnap] = await Promise.all([
+      const [clsSnap, banSnap, vidSnap, subSnap, chapSnap, qSnap, tsSnap] = await Promise.all([
         getDocs(query(collection(db, 'classes'), limit(50))),
         getDocs(query(collection(db, 'banners'), limit(30))),
+        getDocs(query(collection(db, 'videos'), limit(150))),
         getDocs(query(collection(db, 'subjects'), limit(100))),
         getDocs(query(collection(db, 'chapters'), limit(300))),
         getDocs(query(collection(db, 'questions'), limit(500))),
@@ -581,6 +640,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         banSnap.docs
           .map((d, i) => parseRemoteBanner(d.id, d.data() as Record<string, unknown>, i))
           .filter((b): b is BannerItem => b !== null)
+      );
+      setRemoteVideos(
+        vidSnap.docs
+          .map((d, i) => parseRemoteVideo(d.id, d.data() as Record<string, unknown>, i))
+          .filter((v): v is VideoItem => v !== null)
       );
       setRemoteSubjects(
         subSnap.docs
@@ -606,6 +670,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         remoteTestSetCount: tsSnap.size,
         remoteClassCount: clsSnap.size,
         remoteBannerCount: banSnap.size,
+        remoteVideoCount: vidSnap.size,
         lastSyncedAt: Date.now(),
       });
     } catch (err) {
@@ -668,6 +733,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       },
       (err) => {
         const info = handleFirestoreError(err, OperationType.LIST, 'banners');
+        if (active) setSyncStatus((prev) => ({ ...prev, state: 'offline', errorMessage: info.error }));
+      }
+    );
+
+    const unsubVideos = onSnapshot(
+      query(collection(db, 'videos'), limit(150)),
+      (snap) => {
+        if (!active) return;
+        const parsed = snap.docs
+          .map((d, i) => parseRemoteVideo(d.id, d.data() as Record<string, unknown>, i))
+          .filter((v): v is VideoItem => v !== null);
+        setRemoteVideos(parsed);
+        setSyncStatus((prev) => ({ ...prev, remoteVideoCount: parsed.length }));
+        markLive();
+      },
+      (err) => {
+        const info = handleFirestoreError(err, OperationType.LIST, 'videos');
         if (active) setSyncStatus((prev) => ({ ...prev, state: 'offline', errorMessage: info.error }));
       }
     );
@@ -739,6 +821,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       active = false;
       unsubClasses();
       unsubBanners();
+      unsubVideos();
       unsubSubjects();
       unsubChapters();
       unsubQuestions();
@@ -779,6 +862,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     const visibleBanners = [...remoteBanners]
       .filter((b) => b.visible !== false)
+      .sort((a, b) => a.order - b.order);
+
+    const visibleVideos = [...remoteVideos]
+      .filter((v) => v.visible !== false)
       .sort((a, b) => a.order - b.order);
 
     const subjectMap = new Map<string, Subject>();
@@ -910,6 +997,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     return {
       classes: visibleClasses,
       banners: visibleBanners,
+      videos: visibleVideos,
       subjects: Array.from(subjectMap.values()),
       questions: Array.from(qByKey.values()),
       customTestSets: Array.from(testSetMap.values()),
@@ -917,6 +1005,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [
     remoteClasses,
     remoteBanners,
+    remoteVideos,
     remoteSubjects,
     remoteChapters,
     remoteRawQuestions,
@@ -930,6 +1019,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     () => ({
       classes: mergedData.classes,
       banners: mergedData.banners,
+      videos: mergedData.videos,
       subjects: mergedData.subjects,
       questions: mergedData.questions,
       customTestSets: mergedData.customTestSets,
