@@ -10,20 +10,27 @@ import {
   Zap,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
+import { doesItemMatchClass } from '../data/seedClasses';
 import type { AppView, Difficulty, Language, Question, TestMode } from '../types';
 import { uid } from '../utils/crypto';
 import { createTestSession } from '../utils/testHelpers';
 
 interface StartTestViewProps {
+  initialClassId?: string;
   initialSubjectId?: string;
   onNavigate: (view: AppView) => void;
 }
 
 const QUESTION_COUNTS = [10, 20, 30, 50, 100];
 
-export const StartTestView: React.FC<StartTestViewProps> = ({ initialSubjectId = 'all', onNavigate }) => {
+export const StartTestView: React.FC<StartTestViewProps> = ({
+  initialClassId = 'all',
+  initialSubjectId = 'all',
+  onNavigate,
+}) => {
   const { store, aiStatus, startSession, addSubject, addQuestionsBulk, pushToast } = useStore();
 
+  const [classId, setClassId] = useState<string>(initialClassId || 'all');
   const [subjectId, setSubjectId] = useState<string>(initialSubjectId || 'all');
   const [chapter, setChapter] = useState<string>('all');
   const [difficulty, setDifficulty] = useState<'All' | Difficulty>('All');
@@ -40,25 +47,36 @@ export const StartTestView: React.FC<StartTestViewProps> = ({ initialSubjectId =
   const [shortfallOpen, setShortfallOpen] = useState(false);
   const [generatingMissing, setGeneratingMissing] = useState(false);
 
+  const selectedClass = useMemo(
+    () => (classId === 'all' ? undefined : store.classes.find((c) => c.id === classId)),
+    [store.classes, classId]
+  );
+
   const selectedSubject = useMemo(
     () => store.subjects.find((s) => s.id === subjectId),
     [store.subjects, subjectId]
   );
 
+  const classScopedQuestions = useMemo(() => {
+    if (!selectedClass) return store.questions;
+    return store.questions.filter((q) => doesItemMatchClass(q, selectedClass));
+  }, [store.questions, selectedClass]);
+
   const matchingQuestions = useMemo(() => {
-    return store.questions.filter((q) => {
+    return classScopedQuestions.filter((q) => {
       if (subjectId !== 'all' && q.subjectId !== subjectId) return false;
       if (chapter !== 'all' && q.chapter !== chapter) return false;
       if (difficulty !== 'All' && q.difficulty !== difficulty) return false;
       return true;
     });
-  }, [store.questions, subjectId, chapter, difficulty]);
+  }, [classScopedQuestions, subjectId, chapter, difficulty]);
 
   const launchWithPool = (pool: Question[], titleSuffix = '') => {
+    const classPrefix = selectedClass ? `${selectedClass.name} · ` : '';
     const label = selectedSubject ? selectedSubject.name : 'Mixed Subjects';
     const chapterSuffix = chapter !== 'all' ? ` — ${chapter}` : '';
     const session = createTestSession({
-      title: `${label}${chapterSuffix}${titleSuffix}`,
+      title: `${classPrefix}${label}${chapterSuffix}${titleSuffix}`,
       mode,
       subjectId,
       chapter: chapter !== 'all' ? chapter : undefined,
@@ -135,6 +153,8 @@ export const StartTestView: React.FC<StartTestViewProps> = ({ initialSubjectId =
         needsVerify: boolean;
       }>).map((q) => ({
         subjectId: fallbackSubjectId,
+        className: selectedClass?.name,
+        classId: selectedClass?.id,
         chapter: chapter !== 'all' ? chapter : 'AI Generated',
         text: q.text,
         options: q.options,
@@ -188,14 +208,38 @@ export const StartTestView: React.FC<StartTestViewProps> = ({ initialSubjectId =
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
           Start New Test
         </h1>
-        <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-          Configure your subject, difficulty, mode, and question count. Every setting takes effect immediately.
+        <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-400">
+          Pick your class, subject, mode, and question count.
         </p>
       </div>
 
       <div className="glass-card rounded-2xl p-5 sm:p-7 space-y-6">
-        {/* Subject & Chapter */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        {/* Class, Subject & Chapter */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Class
+            </label>
+            <select
+              value={classId}
+              onChange={(e) => {
+                setClassId(e.target.value);
+                setChapter('all');
+              }}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
+            >
+              <option value="all">All Classes ({store.questions.length} Qs)</option>
+              {store.classes.map((cls) => {
+                const n = store.questions.filter((q) => doesItemMatchClass(q, cls)).length;
+                return (
+                  <option key={cls.id} value={cls.id}>
+                    {cls.name} ({n} Qs)
+                  </option>
+                );
+              })}
+            </select>
+          </div>
+
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
@@ -207,7 +251,7 @@ export const StartTestView: React.FC<StartTestViewProps> = ({ initialSubjectId =
                 className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-sky-400 hover:underline"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Custom Subject
+                Custom
               </button>
             </div>
             <select
@@ -218,9 +262,9 @@ export const StartTestView: React.FC<StartTestViewProps> = ({ initialSubjectId =
               }}
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
             >
-              <option value="all">All Subjects (Mixed — {store.questions.length} Qs)</option>
+              <option value="all">All Subjects ({classScopedQuestions.length} Qs)</option>
               {store.subjects.map((s) => {
-                const n = store.questions.filter((q) => q.subjectId === s.id).length;
+                const n = classScopedQuestions.filter((q) => q.subjectId === s.id).length;
                 return (
                   <option key={s.id} value={s.id}>
                     {s.name} ({n} Qs)

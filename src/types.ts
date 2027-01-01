@@ -3,12 +3,38 @@ export type Language = 'English' | 'Hindi';
 export type TestMode = 'practice' | 'exam';
 export type ThemeMode = 'dark' | 'light';
 
+export interface ClassItem {
+  id: string;
+  name: string;
+  description?: string;
+  thumbnailUrl?: string;
+  order: number;
+  visible: boolean;
+  color?: string;
+  iconKey?: string;
+  isStarter?: boolean;
+}
+
+export interface BannerItem {
+  id: string;
+  title: string;
+  subtitle?: string;
+  imageUrl?: string;
+  linkUrl?: string;
+  className?: string;
+  classId?: string;
+  order: number;
+  visible: boolean;
+}
+
 export interface Subject {
   id: string;
   name: string;
   chapters: string[];
   description?: string;
   color: string;
+  className?: string;
+  classId?: string;
   isStarter?: boolean;
 }
 
@@ -16,6 +42,8 @@ export interface Question {
   id: string;
   subjectId: string;
   subject?: string;
+  className?: string;
+  classId?: string;
   chapter: string;
   text: string;
   options: [string, string, string, string];
@@ -35,6 +63,8 @@ export interface CustomTestSet {
   name: string;
   description: string;
   subjectId: string; // 'all' or specific subject id
+  className?: string;
+  classId?: string;
   questionIds: string[];
   questionCount: number;
   mode: TestMode;
@@ -163,6 +193,8 @@ export interface FirestoreSyncStatus {
   remoteQuestionCount: number;
   remoteSubjectCount: number;
   remoteTestSetCount: number;
+  remoteClassCount?: number;
+  remoteBannerCount?: number;
   lastSyncedAt: number | null;
   errorMessage?: string;
 }
@@ -182,6 +214,7 @@ export interface ParsedDraftQuestion {
 
 export type AppView =
   | 'dashboard'
+  | 'class-detail'
   | 'start-test'
   | 'test-engine'
   | 'result'

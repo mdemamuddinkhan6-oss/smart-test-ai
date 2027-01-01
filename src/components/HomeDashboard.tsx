@@ -1,13 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
+  Atom,
   Award,
   BarChart3,
   BookOpen,
+  Briefcase,
   Check,
   CheckCircle2,
   Clock,
   FileUp,
+  GraduationCap,
+  Landmark,
   Layers,
   Pencil,
   Play,
@@ -19,23 +23,48 @@ import {
 } from 'lucide-react';
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useStore } from '../context/StoreContext';
-import type { AppView, CustomTestSet } from '../types';
+import { CLASS_GRADIENTS, doesItemMatchClass } from '../data/seedClasses';
+import type { AppView, ClassItem, CustomTestSet } from '../types';
 import { createTestSession, formatDuration, formatShortDate, SUBJECT_COLOR_CLASSES } from '../utils/testHelpers';
+import { BannerCarousel } from './BannerCarousel';
 
 interface HomeDashboardProps {
   onNavigate: (view: AppView) => void;
+  onOpenClass: (classId: string) => void;
   onStartQuickSubject: (subjectId: string) => void;
   onViewAttempt: (attemptId: string) => void;
 }
 
+const CLASS_ICONS: Record<string, React.FC<{ className?: string }>> = {
+  book: BookOpen,
+  graduation: GraduationCap,
+  layers: Layers,
+  landmark: Landmark,
+  atom: Atom,
+  briefcase: Briefcase,
+};
+
+function renderClassIcon(cls: ClassItem): React.FC<{ className?: string }> {
+  if (cls.iconKey && CLASS_ICONS[cls.iconKey]) return CLASS_ICONS[cls.iconKey];
+  const lower = cls.name.toLowerCase();
+  if (lower.includes('arts') || lower.includes('humanities')) return Landmark;
+  if (lower.includes('science')) return Atom;
+  if (lower.includes('commerce')) return Briefcase;
+  if (lower.includes('10')) return GraduationCap;
+  if (lower.includes('11')) return Layers;
+  return BookOpen;
+}
+
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   onNavigate,
+  onOpenClass,
   onStartQuickSubject,
   onViewAttempt,
 }) => {
   const { store, syncStatus, activeSession, updateProfile, startSession, discardSession, pushToast } = useStore();
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(store.profile.name);
+  const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
 
   // Real dashboard stats strictly derived from completed tests (starts at 0)
   const stats = useMemo(() => {
@@ -85,6 +114,15 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     return counts;
   }, [store.questions]);
 
+  const questionCountsByClass = useMemo(() => {
+    const counts = new Map<string, number>();
+    store.classes.forEach((cls) => {
+      const n = store.questions.filter((q) => doesItemMatchClass(q, cls)).length;
+      counts.set(cls.id, n);
+    });
+    return counts;
+  }, [store.classes, store.questions]);
+
   const saveName = () => {
     const cleaned = nameDraft.trim();
     if (!cleaned) {
@@ -125,8 +163,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
   };
 
   return (
-    <div className="space-y-8 animate-fade-in">
-      {/* Resume interrupted test banner */}
+    <div className="space-y-7 animate-fade-in">
+      {/* Resume interrupted test bar */}
       {activeSession && (
         <div className="glass-card-glow rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -138,11 +176,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 Test in progress: {activeSession.title}
               </h3>
               <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-400 mt-0.5 font-mono-num">
-                Question {activeSession.currentIndex + 1} of {activeSession.questions.length} ·{' '}
+                Q{activeSession.currentIndex + 1}/{activeSession.questions.length} ·{' '}
                 {Object.keys(activeSession.answers).length} answered ·{' '}
                 {activeSession.mode === 'exam'
                   ? `${formatDuration(activeSession.remainingSeconds)} left`
-                  : 'Practice mode'}
+                  : 'Practice'}
               </p>
             </div>
           </div>
@@ -161,19 +199,22 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white brand-gradient-bg transition-colors whitespace-nowrap"
             >
               <Play className="w-4 h-4" />
-              Resume Test
+              Resume
             </button>
           </div>
         </div>
       )}
 
-      {/* Hero Welcome */}
-      <section className="glass-card rounded-2xl p-6 sm:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+      {/* Top Banner Carousel */}
+      <BannerCarousel onOpenClass={onOpenClass} onStartTest={() => onNavigate('start-test')} />
+
+      {/* Compact Hero Welcome Bar */}
+      <section className="glass-card rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="min-w-0">
-          <p className="text-xs font-medium text-blue-600 dark:text-sky-400">
-            Learn · Practice · Test · Improve
+          <p className="text-xs font-semibold text-blue-600 dark:text-sky-400">
+            Learn • Practice • Test • Improve
           </p>
-          <div className="mt-2 flex flex-wrap items-center gap-3">
+          <div className="mt-1 flex flex-wrap items-center gap-2.5">
             {editingName ? (
               <div className="flex items-center gap-2">
                 <input
@@ -213,8 +254,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </div>
             ) : (
               <>
-                <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
-                  Welcome back, <span className="brand-gradient-text">{store.profile.name}</span>
+                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
+                  Welcome, <span className="brand-gradient-text">{store.profile.name}</span>
                 </h1>
                 <button
                   type="button"
@@ -231,16 +272,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
               </>
             )}
           </div>
-          <p className="mt-2 text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
-            Ready to prepare? Start a timed exam, run instant-feedback practice, upload scanned PDF or image question papers with Hindi & English OCR, or generate fresh MCQs with AI.
-          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => onNavigate('start-test')}
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl text-sm font-semibold text-white brand-gradient-bg shadow-md shadow-blue-600/20 transition-all whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold text-white brand-gradient-bg shadow-md shadow-blue-600/20 transition-all whitespace-nowrap shrink-0"
           >
             <Play className="w-4 h-4" />
             Start New Test
@@ -248,7 +286,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           <button
             type="button"
             onClick={() => onNavigate('ai-generator')}
-            className="inline-flex items-center gap-2 px-4 py-3 rounded-xl text-sm font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 transition-colors whitespace-nowrap shrink-0"
           >
             <Sparkles className="w-4 h-4 text-purple-500" />
             Create with AI
@@ -256,112 +294,177 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </div>
       </section>
 
-      {/* 4 KPI Metrics (all strictly from real completed tests, starting at zero) */}
+      {/* Class-by-Class Thumbnail Cards */}
+      <section className="space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
+            Explore by Class
+          </h2>
+          <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
+            {store.classes.length} classes
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5 sm:gap-4">
+          {store.classes.map((cls) => {
+            const count = questionCountsByClass.get(cls.id) ?? 0;
+            const grad = CLASS_GRADIENTS[cls.color ?? 'blue'] ?? CLASS_GRADIENTS.blue;
+            const ClassIcon = renderClassIcon(cls);
+            const hasThumb = Boolean(cls.thumbnailUrl) && !failedThumbs[cls.id];
+
+            return (
+              <button
+                key={cls.id}
+                type="button"
+                onClick={() => onOpenClass(cls.id)}
+                className="group relative h-36 sm:h-40 rounded-2xl overflow-hidden text-left border border-slate-200/80 dark:border-slate-700/70 hover:border-sky-400 dark:hover:border-sky-400/70 shadow-sm hover:shadow-lg hover:shadow-blue-600/15 transition-all duration-200 hover:-translate-y-0.5 focus:outline-none"
+              >
+                {/* Thumbnail or Gradient Backdrop */}
+                <div className={`absolute inset-0 bg-gradient-to-br ${grad}`} />
+                {hasThumb ? (
+                  <img
+                    src={cls.thumbnailUrl}
+                    alt={cls.name}
+                    referrerPolicy="no-referrer"
+                    onError={() => setFailedThumbs((prev) => ({ ...prev, [cls.id]: true }))}
+                    className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                  />
+                ) : (
+                  <div className="absolute -right-3 -top-3 w-24 h-24 rounded-full bg-white/10 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
+                    <ClassIcon className="w-11 h-11 text-white/25" />
+                  </div>
+                )}
+
+                {/* Contrast scrim */}
+                <div className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/45 to-slate-950/15" />
+
+                {/* Card Content */}
+                <div className="relative z-10 h-full p-4 flex flex-col justify-between">
+                  <div className="flex items-center justify-between">
+                    <div className="w-9 h-9 rounded-xl bg-white/15 backdrop-blur-sm border border-white/15 flex items-center justify-center text-white">
+                      <ClassIcon className="w-4 h-4" />
+                    </div>
+                    <ArrowRight className="w-4 h-4 text-white/70 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
+                  </div>
+
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-white leading-tight truncate">
+                      {cls.name}
+                    </h3>
+                    <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-200/90">
+                      <span className="truncate">{cls.description || 'Explore'}</span>
+                      <span className="font-mono-num font-semibold text-sky-300 shrink-0">
+                        {count} Qs
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* 4 KPI Metrics */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="glass-card rounded-2xl p-5">
+        <div className="glass-card rounded-2xl p-4 sm:p-5">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
             <span>Total Tests</span>
             <Layers className="w-4 h-4 text-blue-500" />
           </div>
-          <div className="mt-3 text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
+          <div className="mt-2.5 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
             {stats.totalTests}
           </div>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {stats.totalTests === 0 ? 'Complete a test to begin' : 'Attempts recorded'}
-          </p>
         </div>
 
-        <div className="glass-card rounded-2xl p-5">
+        <div className="glass-card rounded-2xl p-4 sm:p-5">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
             <span>Tests Completed</span>
             <CheckCircle2 className="w-4 h-4 text-emerald-500" />
           </div>
-          <div className="mt-3 text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
+          <div className="mt-2.5 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
             {stats.completed}
           </div>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {store.mistakes.length} mistake{store.mistakes.length === 1 ? '' : 's'} to review
-          </p>
         </div>
 
-        <div className="glass-card rounded-2xl p-5">
+        <div className="glass-card rounded-2xl p-4 sm:p-5">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
-            <span>Average Percentage</span>
+            <span>Average Score</span>
             <TrendingUp className="w-4 h-4 text-purple-500" />
           </div>
-          <div className="mt-3 text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
+          <div className="mt-2.5 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
             {stats.totalTests === 0 ? '0%' : `${stats.avgPct.toFixed(1)}%`}
           </div>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Across completed attempts
-          </p>
         </div>
 
-        <div className="glass-card rounded-2xl p-5">
+        <div className="glass-card rounded-2xl p-4 sm:p-5">
           <div className="flex items-center justify-between text-slate-500 dark:text-slate-400 text-xs font-medium">
             <span>Best Score</span>
             <Award className="w-4 h-4 text-amber-500" />
           </div>
-          <div className="mt-3 text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
+          <div className="mt-2.5 text-2xl sm:text-3xl font-bold font-mono-num text-slate-900 dark:text-white">
             {stats.totalTests === 0 ? '0%' : `${stats.bestPct.toFixed(1)}%`}
           </div>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            Personal highest result
-          </p>
         </div>
       </section>
 
-      {/* Primary Action Tiles */}
+      {/* Primary Action Tiles (minimal crisp labels) */}
       <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <button
           type="button"
           onClick={() => onNavigate('start-test')}
-          className="text-left glass-card rounded-2xl p-5 hover:border-blue-400 dark:hover:border-blue-500/50 transition-all group"
+          className="text-left glass-card rounded-2xl p-5 hover:border-blue-400 dark:hover:border-blue-500/50 transition-all group flex items-center gap-4"
         >
-          <div className="w-11 h-11 rounded-xl bg-blue-500/12 text-blue-600 dark:text-sky-400 flex items-center justify-center">
+          <div className="w-11 h-11 rounded-xl bg-blue-500/12 text-blue-600 dark:text-sky-400 flex items-center justify-center shrink-0">
             <Target className="w-5 h-5" />
           </div>
-          <h3 className="mt-4 text-base font-semibold text-slate-900 dark:text-white flex items-center justify-between">
-            Start New Test
-            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-500 group-hover:translate-x-0.5 transition-all" />
-          </h3>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Choose subject, chapter, difficulty, 10–100 questions, Practice or timed Exam mode.
-          </p>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+              Start New Test
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              Practice or timed Exam mode
+            </p>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-500 group-hover:translate-x-0.5 transition-all shrink-0" />
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('upload-paper')}
-          className="text-left glass-card rounded-2xl p-5 hover:border-cyan-400 dark:hover:border-cyan-500/50 transition-all group"
+          className="text-left glass-card rounded-2xl p-5 hover:border-cyan-400 dark:hover:border-cyan-500/50 transition-all group flex items-center gap-4"
         >
-          <div className="w-11 h-11 rounded-xl bg-cyan-500/12 text-cyan-600 dark:text-cyan-400 flex items-center justify-center">
+          <div className="w-11 h-11 rounded-xl bg-cyan-500/12 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
             <FileUp className="w-5 h-5" />
           </div>
-          <h3 className="mt-4 text-base font-semibold text-slate-900 dark:text-white flex items-center justify-between">
-            Upload Question Paper
-            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-cyan-500 group-hover:translate-x-0.5 transition-all" />
-          </h3>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Extract PDF or scanned JPG/PNG papers with Hindi + English OCR and convert into a live test.
-          </p>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+              Upload Question Paper
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              PDF & Hindi/English OCR
+            </p>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-cyan-500 group-hover:translate-x-0.5 transition-all shrink-0" />
         </button>
 
         <button
           type="button"
           onClick={() => onNavigate('ai-generator')}
-          className="text-left glass-card rounded-2xl p-5 hover:border-purple-400 dark:hover:border-purple-500/50 transition-all group"
+          className="text-left glass-card rounded-2xl p-5 hover:border-purple-400 dark:hover:border-purple-500/50 transition-all group flex items-center gap-4"
         >
-          <div className="w-11 h-11 rounded-xl bg-purple-500/12 text-purple-600 dark:text-purple-400 flex items-center justify-center">
+          <div className="w-11 h-11 rounded-xl bg-purple-500/12 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
             <Sparkles className="w-5 h-5" />
           </div>
-          <h3 className="mt-4 text-base font-semibold text-slate-900 dark:text-white flex items-center justify-between">
-            Create Test with AI
-            <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-purple-500 group-hover:translate-x-0.5 transition-all" />
-          </h3>
-          <p className="mt-1 text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Paste notes or pick any topic to generate verified English or Hindi MCQs instantly.
-          </p>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm sm:text-base font-semibold text-slate-900 dark:text-white">
+              Create Test with AI
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              Instant English & Hindi MCQs
+            </p>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-purple-500 group-hover:translate-x-0.5 transition-all shrink-0" />
         </button>
       </section>
 
@@ -385,7 +488,8 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                 <div key={set.id} className="glass-card rounded-2xl p-5 flex flex-col justify-between gap-4">
                   <div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {subName} · {set.mode === 'exam' ? `Exam (${set.timerMinutes} min)` : 'Practice'}
+                      {set.className ? `${set.className} · ` : ''}
+                      {subName} · {set.mode === 'exam' ? `Exam (${set.timerMinutes}m)` : 'Practice'}
                     </p>
                     <h3 className="mt-1.5 text-base font-semibold text-slate-900 dark:text-white">
                       {set.name}
@@ -398,7 +502,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
                   </div>
                   <div className="flex items-center justify-between pt-3 border-t border-slate-200/70 dark:border-slate-800">
                     <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
-                      {qCount} questions
+                      {qCount} Qs
                     </span>
                     <button
                       type="button"
@@ -421,14 +525,13 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         <div className="flex items-center justify-between">
           <div>
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">Quick Practice</h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Jump straight into a subject test ({store.questions.length} questions ·{' '}
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 font-mono-num">
+              {store.questions.length} Qs ·{' '}
               {syncStatus.state === 'live'
-                ? 'Live question bank connected'
+                ? 'Live bank'
                 : syncStatus.state === 'connecting'
-                  ? 'Syncing live question bank…'
-                  : 'Offline starter bank'}
-              ).
+                  ? 'Syncing…'
+                  : 'Starter bank'}
             </p>
           </div>
           <button
@@ -440,7 +543,7 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
           {store.subjects.map((sub) => {
             const count = questionCountsBySubject.get(sub.id) ?? 0;
             const palette = SUBJECT_COLOR_CLASSES[sub.color] ?? SUBJECT_COLOR_CLASSES.blue;
@@ -481,11 +584,11 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
           </div>
 
           {subjectPerf.length === 0 ? (
-            <div className="h-56 flex flex-col items-center justify-center text-center px-4">
+            <div className="h-52 flex flex-col items-center justify-center text-center px-4">
               <BarChart3 className="w-8 h-8 text-slate-300 dark:text-slate-600 mb-2" />
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">No performance data yet</p>
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">No data yet</p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Complete your first test to see real accuracy across subjects.
+                Complete a test to track subject accuracy.
               </p>
             </div>
           ) : (
@@ -533,9 +636,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             <div className="flex-1 min-h-52 flex flex-col items-center justify-center text-center px-4 py-6">
               <Clock className="w-8 h-8 text-slate-300 dark:text-slate-600 mb-2" />
               <p className="text-sm font-medium text-slate-700 dark:text-slate-300">No tests completed yet</p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-                Your real scores, accuracy, time taken, and answer reviews will appear here after each test.
-              </p>
               <button
                 type="button"
                 onClick={() => onNavigate('start-test')}

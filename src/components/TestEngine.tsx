@@ -341,13 +341,13 @@ export const TestEngine: React.FC<TestEngineProps> = ({ onNavigate }) => {
       {/* Question Card */}
       <div className="glass-card rounded-2xl p-5 sm:p-8 space-y-6">
         <div className="flex items-start justify-between gap-4">
-          <div className="space-y-1.5">
-            <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+          <div className="space-y-2">
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
               {currentQ.chapter} · {currentQ.language}
               {currentQ.needsVerify ? ' · Verify answer' : ''}
             </p>
-            <h1 className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-white leading-relaxed">
-              <span className="font-mono-num text-blue-600 dark:text-sky-400 mr-2">
+            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white leading-snug tracking-tight">
+              <span className="font-mono-num text-blue-600 dark:text-sky-400 mr-2.5">
                 Q{session.currentIndex + 1}.
               </span>
               {currentQ.text}
@@ -370,37 +370,56 @@ export const TestEngine: React.FC<TestEngineProps> = ({ onNavigate }) => {
           )}
         </div>
 
-        {/* Options A-D */}
-        <div className="grid grid-cols-1 gap-3">
+        {/* Options A-D — distinct colored card styles in idle state; green correct / red wrong when revealed */}
+        <div className="grid grid-cols-1 gap-3.5">
           {currentQ.options.map((opt, idx) => {
             const isSelected = selectedIdx === idx;
             const isCorrectOpt = idx === currentQ.correctIndex;
             const revealPractice = isPractice && isLocked && !currentQ.needsVerify && currentQ.correctIndex >= 0;
 
-            let optionClasses =
-              'border-slate-200 dark:border-slate-700/80 bg-white dark:bg-slate-900/50 hover:border-blue-400 dark:hover:border-blue-500/60 text-slate-800 dark:text-slate-100';
-            let badgeClasses =
-              'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300';
+            const IDLE_OPTION_THEMES = [
+              {
+                card: 'border-blue-300/80 dark:border-blue-500/35 bg-blue-50/75 dark:bg-blue-950/35 hover:border-blue-500 dark:hover:border-blue-400 text-slate-900 dark:text-slate-100',
+                badge: 'bg-blue-600 text-white shadow-sm shadow-blue-600/30',
+              },
+              {
+                card: 'border-purple-300/80 dark:border-purple-500/35 bg-purple-50/75 dark:bg-purple-950/35 hover:border-purple-500 dark:hover:border-purple-400 text-slate-900 dark:text-slate-100',
+                badge: 'bg-purple-600 text-white shadow-sm shadow-purple-600/30',
+              },
+              {
+                card: 'border-cyan-300/80 dark:border-cyan-500/35 bg-cyan-50/75 dark:bg-cyan-950/35 hover:border-cyan-500 dark:hover:border-cyan-400 text-slate-900 dark:text-slate-100',
+                badge: 'bg-cyan-600 text-white shadow-sm shadow-cyan-600/30',
+              },
+              {
+                card: 'border-amber-300/80 dark:border-amber-500/35 bg-amber-50/75 dark:bg-amber-950/30 hover:border-amber-500 dark:hover:border-amber-400 text-slate-900 dark:text-slate-100',
+                badge: 'bg-amber-600 text-white shadow-sm shadow-amber-600/30',
+              },
+            ];
+
+            const theme = IDLE_OPTION_THEMES[idx] ?? IDLE_OPTION_THEMES[0];
+            let optionClasses = theme.card;
+            let badgeClasses = theme.badge;
             let trailingIcon: React.ReactNode = null;
 
             if (revealPractice) {
               if (isCorrectOpt) {
                 optionClasses =
-                  'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-950 dark:text-emerald-100';
+                  'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/20 text-emerald-950 dark:text-emerald-100 ring-2 ring-emerald-500/30';
                 badgeClasses = 'bg-emerald-600 text-white';
                 trailingIcon = <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />;
               } else if (isSelected && !isCorrectOpt) {
                 optionClasses =
-                  'border-rose-500 bg-rose-50 dark:bg-rose-500/15 text-rose-950 dark:text-rose-100';
+                  'border-rose-500 bg-rose-50 dark:bg-rose-500/20 text-rose-950 dark:text-rose-100 ring-2 ring-rose-500/30';
                 badgeClasses = 'bg-rose-600 text-white';
                 trailingIcon = <XCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />;
               } else {
                 optionClasses =
-                  'border-slate-200/70 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/20 text-slate-500 dark:text-slate-400';
+                  'border-slate-200/70 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/25 text-slate-500 dark:text-slate-400 opacity-75';
+                badgeClasses = 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400';
               }
             } else if (isSelected) {
               optionClasses =
-                'border-blue-500 bg-blue-50 dark:bg-blue-500/18 text-slate-900 dark:text-white';
+                'border-blue-500 bg-blue-100/80 dark:bg-blue-500/25 text-slate-950 dark:text-white ring-2 ring-blue-500/40 shadow-md';
               badgeClasses = 'bg-blue-600 text-white';
             }
 
@@ -410,16 +429,18 @@ export const TestEngine: React.FC<TestEngineProps> = ({ onNavigate }) => {
                 type="button"
                 disabled={isLocked}
                 onClick={() => handleSelectOption(idx)}
-                className={`w-full min-h-[54px] flex items-center gap-3.5 px-4 py-3.5 rounded-xl border text-left transition-all ${optionClasses} ${
+                className={`w-full min-h-[62px] flex items-center gap-4 px-4 sm:px-5 py-3.5 rounded-2xl border-2 text-left transition-all ${optionClasses} ${
                   isLocked ? 'cursor-default' : 'cursor-pointer active:scale-[0.99]'
                 }`}
               >
                 <span
-                  className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-bold font-mono-num shrink-0 ${badgeClasses}`}
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center text-sm sm:text-base font-extrabold font-mono-num shrink-0 ${badgeClasses}`}
                 >
                   {OPTION_LETTERS[idx]}
                 </span>
-                <span className="flex-1 text-sm sm:text-base leading-snug">{opt || '(Empty option)'}</span>
+                <span className="flex-1 text-base sm:text-lg font-medium leading-snug">
+                  {opt || '(Empty option)'}
+                </span>
                 {trailingIcon}
               </button>
             );

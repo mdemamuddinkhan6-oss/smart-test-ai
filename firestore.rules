@@ -5,6 +5,16 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    match /classes/{classId} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.token.email == 'mdemamuddinkhan6@gmail.com';
+    }
+
+    match /banners/{bannerId} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.token.email == 'mdemamuddinkhan6@gmail.com';
+    }
+
     match /questions/{questionId} {
       allow read: if true;
       allow write: if request.auth != null && request.auth.token.email == 'mdemamuddinkhan6@gmail.com';

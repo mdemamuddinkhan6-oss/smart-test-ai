@@ -1,12 +1,46 @@
 {
   "entities": {
-    "Subject": {
-      "title": "Subject",
-      "description": "Exam subject metadata with optional chapters list.",
+    "Class": {
+      "title": "Class",
+      "description": "Class or academic stream (e.g. Class 9, Class 12 Arts) with thumbnail and visibility ordering.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 500 },
+        "thumbnailUrl": { "type": "string", "maxLength": 500000 },
+        "order": { "type": "integer" },
+        "visible": { "type": "boolean" },
+        "color": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["name"]
+    },
+    "Banner": {
+      "title": "Banner",
+      "description": "Home carousel banner linking to a class or external link.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 180 },
+        "subtitle": { "type": "string", "maxLength": 400 },
+        "imageUrl": { "type": "string", "maxLength": 500000 },
+        "linkUrl": { "type": "string", "maxLength": 1000 },
+        "className": { "type": "string", "maxLength": 120 },
+        "classId": { "type": "string", "maxLength": 128 },
+        "order": { "type": "integer" },
+        "visible": { "type": "boolean" }
+      },
+      "required": ["title"]
+    },
+    "Subject": {
+      "title": "Subject",
+      "description": "Exam subject metadata with optional class and chapters list.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "className": { "type": "string", "maxLength": 120 },
+        "classId": { "type": "string", "maxLength": 128 },
         "description": { "type": "string", "maxLength": 500 },
         "color": { "type": "string", "maxLength": 32 },
         "chapters": { "type": "array", "description": "Optional list of chapter names." }
@@ -15,12 +49,14 @@
     },
     "Chapter": {
       "title": "Chapter",
-      "description": "Chapter belonging to a subject.",
+      "description": "Chapter belonging to a subject and optional class.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "subjectId": { "type": "string", "maxLength": 128 },
         "subject": { "type": "string", "maxLength": 120 },
+        "className": { "type": "string", "maxLength": 120 },
+        "classId": { "type": "string", "maxLength": 128 },
         "name": { "type": "string", "maxLength": 160 }
       },
       "required": ["name"]
@@ -33,6 +69,8 @@
         "id": { "type": "string", "maxLength": 128 },
         "subjectId": { "type": "string", "maxLength": 128 },
         "subject": { "type": "string", "maxLength": 120 },
+        "className": { "type": "string", "maxLength": 120 },
+        "classId": { "type": "string", "maxLength": 128 },
         "chapter": { "type": "string", "maxLength": 160 },
         "text": { "type": "string", "maxLength": 2000 },
         "options": { "type": "array", "description": "Four MCQ choices A-D." },
@@ -56,6 +94,8 @@
         "description": { "type": "string", "maxLength": 500 },
         "subjectId": { "type": "string", "maxLength": 128 },
         "subject": { "type": "string", "maxLength": 120 },
+        "className": { "type": "string", "maxLength": 120 },
+        "classId": { "type": "string", "maxLength": 128 },
         "questionIds": { "type": "array" },
         "questionCount": { "type": "integer" },
         "mode": { "type": "string", "enum": ["practice", "exam"] },
@@ -68,6 +108,14 @@
     }
   },
   "firestore": {
+    "/classes/{classId}": {
+      "schema": { "$ref": "#/entities/Class" },
+      "description": "Publicly readable class cards synced in real time to students."
+    },
+    "/banners/{bannerId}": {
+      "schema": { "$ref": "#/entities/Banner" },
+      "description": "Publicly readable Home carousel banners."
+    },
     "/questions/{questionId}": {
       "schema": { "$ref": "#/entities/Question" },
       "description": "Publicly readable question bank synced in real time to students."

@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { AiGeneratorView } from './components/AiGeneratorView';
+import { ClassDetailView } from './components/ClassDetailView';
 import { HomeDashboard } from './components/HomeDashboard';
 import { Logo } from './components/Logo';
 import { MistakesView } from './components/MistakesView';
@@ -40,6 +41,7 @@ const NAV_ITEMS: Array<{ id: AppView; label: string; icon: React.FC<{ className?
 
 const VIEW_TITLES: Record<AppView, string> = {
   dashboard: 'Dashboard',
+  'class-detail': 'Class Overview',
   'start-test': 'Start New Test',
   'test-engine': 'Live Test',
   result: 'Test Result',
@@ -53,6 +55,8 @@ const AppShell: React.FC = () => {
   const { store, syncStatus, refreshQuestionBank, lastResult, setLastResult, toggleTheme, updateSettings, pushToast } =
     useStore();
   const [view, setView] = useState<AppView>('dashboard');
+  const [selectedClassId, setSelectedClassId] = useState<string>('class-9');
+  const [quickClassId, setQuickClassId] = useState<string>('all');
   const [quickSubjectId, setQuickSubjectId] = useState<string>('all');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [syncingManual, setSyncingManual] = useState(false);
@@ -63,8 +67,20 @@ const AppShell: React.FC = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleOpenClass = (classId: string) => {
+    setSelectedClassId(classId);
+    navigate('class-detail');
+  };
+
   const handleStartQuickSubject = (subjectId: string) => {
+    setQuickClassId('all');
     setQuickSubjectId(subjectId);
+    navigate('start-test');
+  };
+
+  const handleConfigureClassTest = (options: { classId?: string; subjectId?: string }) => {
+    setQuickClassId(options.classId || 'all');
+    setQuickSubjectId(options.subjectId || 'all');
     navigate('start-test');
   };
 
@@ -365,13 +381,22 @@ const AppShell: React.FC = () => {
           {view === 'dashboard' && (
             <HomeDashboard
               onNavigate={navigate}
+              onOpenClass={handleOpenClass}
               onStartQuickSubject={handleStartQuickSubject}
               onViewAttempt={handleViewAttempt}
             />
           )}
+          {view === 'class-detail' && (
+            <ClassDetailView
+              classId={selectedClassId}
+              onNavigate={navigate}
+              onConfigureTest={handleConfigureClassTest}
+            />
+          )}
           {view === 'start-test' && (
             <StartTestView
-              key={quickSubjectId}
+              key={`${quickClassId}:${quickSubjectId}`}
+              initialClassId={quickClassId}
               initialSubjectId={quickSubjectId}
               onNavigate={navigate}
             />

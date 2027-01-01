@@ -3,8 +3,8 @@
 
 @layer base {
   :root {
-    --font-display: 'Outfit', 'Noto Sans Devanagari', system-ui, sans-serif;
-    --font-sans: 'Plus Jakarta Sans', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+    --font-display: 'Outfit', 'Inter', 'Noto Sans Devanagari', system-ui, sans-serif;
+    --font-sans: 'Inter', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
 
@@ -39,9 +39,9 @@
 
 .dark .app-backdrop {
   background-image:
-    radial-gradient(ellipse 75% 50% at 15% -10%, rgba(37, 99, 235, 0.22), transparent 60%),
-    radial-gradient(ellipse 65% 45% at 90% 5%, rgba(124, 58, 237, 0.18), transparent 55%),
-    radial-gradient(ellipse 50% 40% at 50% 100%, rgba(56, 189, 248, 0.07), transparent 60%);
+    radial-gradient(ellipse 75% 50% at 15% -10%, rgba(37, 99, 235, 0.24), transparent 60%),
+    radial-gradient(ellipse 65% 45% at 90% 5%, rgba(124, 58, 237, 0.2), transparent 55%),
+    radial-gradient(ellipse 50% 40% at 50% 100%, rgba(56, 189, 248, 0.08), transparent 60%);
 }
 
 /* Single-level glass surface cards */
@@ -77,9 +77,51 @@
   animation: fadeSlideIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* Confetti celebration keyframes for Outstanding (90-100%) results */
+@keyframes confettiFall {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, -16px, 0) rotate(0deg) scale(0.95);
+  }
+  75% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--confetti-dx, 20px), 340px, 0) rotate(var(--confetti-rot, 540deg)) scale(0.8);
+  }
+}
+
+@keyframes celebrationGlow {
+  0%, 100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+
+.confetti-piece {
+  position: absolute;
+  top: -12px;
+  border-radius: 2px;
+  pointer-events: none;
+  will-change: transform, opacity;
+  animation: confettiFall var(--confetti-dur, 2.8s) cubic-bezier(0.22, 0.61, 0.36, 1) var(--confetti-delay, 0s) infinite;
+}
+
+.celebration-pop {
+  animation: celebrationGlow 2.4s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .animate-fade-in {
+  .animate-fade-in,
+  .confetti-piece,
+  .celebration-pop {
     animation: none;
+  }
+  .confetti-piece {
+    display: none;
   }
 }
 

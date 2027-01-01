@@ -6,6 +6,8 @@ import {
   Home,
   RotateCcw,
   Share2,
+  Sparkles,
+  Trophy,
   XCircle,
 } from 'lucide-react';
 import {
@@ -28,6 +30,21 @@ interface ResultViewProps {
   attempt: TestAttempt | null;
   onNavigate: (view: AppView) => void;
 }
+
+const CONFETTI_PIECES = [
+  { left: '5%', color: '#38bdf8', w: 8, h: 12, delay: '0s', dur: '2.6s', dx: '-18px', rot: '480deg' },
+  { left: '12%', color: '#a855f7', w: 7, h: 10, delay: '0.3s', dur: '2.9s', dx: '22px', rot: '620deg' },
+  { left: '19%', color: '#10b981', w: 9, h: 8, delay: '0.1s', dur: '2.5s', dx: '-12px', rot: '510deg' },
+  { left: '26%', color: '#f59e0b', w: 7, h: 13, delay: '0.5s', dur: '3.0s', dx: '28px', rot: '580deg' },
+  { left: '34%', color: '#3b82f6', w: 8, h: 9, delay: '0.2s', dur: '2.7s', dx: '-20px', rot: '450deg' },
+  { left: '43%', color: '#ec4899', w: 7, h: 11, delay: '0.6s', dur: '2.8s', dx: '16px', rot: '640deg' },
+  { left: '52%', color: '#22d3ee', w: 9, h: 10, delay: '0.15s', dur: '2.6s', dx: '-24px', rot: '530deg' },
+  { left: '61%', color: '#facc15', w: 8, h: 12, delay: '0.45s', dur: '3.1s', dx: '18px', rot: '600deg' },
+  { left: '69%', color: '#8b5cf6', w: 7, h: 9, delay: '0.25s', dur: '2.7s', dx: '-14px', rot: '490deg' },
+  { left: '77%', color: '#10b981', w: 8, h: 11, delay: '0.55s', dur: '2.9s', dx: '24px', rot: '570deg' },
+  { left: '85%', color: '#38bdf8', w: 9, h: 9, delay: '0.1s', dur: '2.5s', dx: '-22px', rot: '520deg' },
+  { left: '93%', color: '#f43f5e', w: 7, h: 12, delay: '0.4s', dur: '2.8s', dx: '14px', rot: '610deg' },
+];
 
 export const ResultView: React.FC<ResultViewProps> = ({ attempt, onNavigate }) => {
   const { store, startSession, pushToast } = useStore();
@@ -140,18 +157,43 @@ export const ResultView: React.FC<ResultViewProps> = ({ attempt, onNavigate }) =
     }
   };
 
+  const isOutstanding = attempt.percentage >= 90;
+
   return (
     <div className="max-w-5xl mx-auto space-y-6 animate-fade-in">
       {/* Main Score Card */}
-      <section className="glass-card-glow rounded-2xl p-6 sm:p-8 flex flex-col lg:flex-row items-center justify-between gap-8">
-        <div className="flex flex-col sm:flex-row items-center gap-6 text-center sm:text-left">
+      <section className="relative overflow-hidden glass-card-glow rounded-2xl p-6 sm:p-8 flex flex-col lg:flex-row items-center justify-between gap-8">
+        {isOutstanding && (
+          <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
+            {CONFETTI_PIECES.map((p, idx) => (
+              <span
+                key={idx}
+                className="confetti-piece"
+                style={
+                  {
+                    left: p.left,
+                    width: `${p.w}px`,
+                    height: `${p.h}px`,
+                    backgroundColor: p.color,
+                    '--confetti-delay': p.delay,
+                    '--confetti-dur': p.dur,
+                    '--confetti-dx': p.dx,
+                    '--confetti-rot': p.rot,
+                  } as React.CSSProperties
+                }
+              />
+            ))}
+          </div>
+        )}
+
+        <div className="relative z-10 flex flex-col sm:flex-row items-center gap-6 text-center sm:text-left">
           {/* Animated circular SVG score ring */}
-          <div className="relative w-40 h-40 shrink-0">
+          <div className={`relative w-40 h-40 shrink-0 ${isOutstanding ? 'celebration-pop' : ''}`}>
             <svg className="w-full h-full -rotate-90" viewBox="0 0 156 156" aria-hidden="true">
               <defs>
                 <linearGradient id="scoreRingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                  <stop offset="0%" stopColor="#3b82f6" />
-                  <stop offset="100%" stopColor="#a855f7" />
+                  <stop offset="0%" stopColor={isOutstanding ? '#10b981' : '#3b82f6'} />
+                  <stop offset="100%" stopColor={isOutstanding ? '#38bdf8' : '#a855f7'} />
                 </linearGradient>
               </defs>
               <circle
@@ -190,8 +232,14 @@ export const ResultView: React.FC<ResultViewProps> = ({ attempt, onNavigate }) =
             <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
               {attempt.mode === 'exam' ? 'Exam Mode' : 'Practice Mode'} · {attempt.studentName}
             </p>
-            <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white">
-              {attempt.message}!
+            <h1 className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white flex items-center justify-center sm:justify-start gap-2.5">
+              {isOutstanding && (
+                <Trophy className="w-7 h-7 text-amber-400 shrink-0" />
+              )}
+              <span>{gradeInfo.message}!</span>
+              {isOutstanding && (
+                <Sparkles className="w-5 h-5 text-emerald-400 shrink-0" />
+              )}
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-300">{attempt.title}</p>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">

@@ -1,10 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { collection, getDocs, limit, onSnapshot, query } from 'firebase/firestore';
+import { normalizeClassKey, STARTER_CLASSES } from '../data/seedClasses';
 import { buildStarterQuestions, STARTER_SUBJECTS } from '../data/seedQuestions';
 import { db, handleFirestoreError, OperationType, testFirestoreConnection } from '../firebase';
 import type {
   ActiveTestSession,
   AppSettings,
+  BannerItem,
+  ClassItem,
   CustomTestSet,
   Difficulty,
   FirestoreSyncStatus,
@@ -42,6 +45,8 @@ interface RawChapterDoc {
   id: string;
   subjectId?: string;
   subject?: string;
+  className?: string;
+  classId?: string;
   name: string;
 }
 
@@ -138,6 +143,80 @@ function slugifySubject(name: string): string {
   );
 }
 
+const CLASS_COLORS_BY_INDEX = ['blue', 'cyan', 'indigo', 'purple', 'emerald', 'amber', 'rose'] as const;
+
+function parseRemoteClass(docId: string, data: Record<string, unknown>, idx: number): ClassItem | null {
+  const name =
+    typeof data.name === 'string'
+      ? data.name.trim()
+      : typeof data.title === 'string'
+        ? data.title.trim()
+        : '';
+  if (!name) return null;
+
+  const rawThumb =
+    typeof data.thumbnailUrl === 'string'
+      ? data.thumbnailUrl.trim()
+      : typeof data.imageUrl === 'string'
+        ? data.imageUrl.trim()
+        : typeof data.image === 'string'
+          ? data.image.trim()
+          : typeof data.thumbnail === 'string'
+            ? data.thumbnail.trim()
+            : '';
+
+  const order =
+    typeof data.order === 'number' && Number.isFinite(data.order) ? data.order : 100 + idx;
+
+  return {
+    id: typeof data.id === 'string' && data.id.trim() ? data.id.trim() : docId,
+    name,
+    description: typeof data.description === 'string' ? data.description.trim() : undefined,
+    thumbnailUrl: rawThumb || undefined,
+    order,
+    visible: data.visible !== false,
+    color:
+      typeof data.color === 'string' && data.color.trim()
+        ? data.color.trim()
+        : CLASS_COLORS_BY_INDEX[idx % CLASS_COLORS_BY_INDEX.length],
+    iconKey: typeof data.iconKey === 'string' ? data.iconKey.trim() : undefined,
+    isStarter: false,
+  };
+}
+
+function parseRemoteBanner(docId: string, data: Record<string, unknown>, idx: number): BannerItem | null {
+  const title =
+    typeof data.title === 'string'
+      ? data.title.trim()
+      : typeof data.name === 'string'
+        ? data.name.trim()
+        : '';
+  const imageUrl =
+    typeof data.imageUrl === 'string'
+      ? data.imageUrl.trim()
+      : typeof data.image === 'string'
+        ? data.image.trim()
+        : typeof data.thumbnailUrl === 'string'
+          ? data.thumbnailUrl.trim()
+          : '';
+  if (!title && !imageUrl) return null;
+
+  const order =
+    typeof data.order === 'number' && Number.isFinite(data.order) ? data.order : 100 + idx;
+
+  return {
+    id: typeof data.id === 'string' && data.id.trim() ? data.id.trim() : docId,
+    title: title || 'SMART TEST AI',
+    subtitle: typeof data.subtitle === 'string' ? data.subtitle.trim() : undefined,
+    imageUrl: imageUrl || undefined,
+    linkUrl: typeof data.linkUrl === 'string' ? data.linkUrl.trim() : undefined,
+    className: typeof data.className === 'string' ? data.className.trim() : undefined,
+    classId: typeof data.classId === 'string' ? data.classId.trim() : undefined,
+    order,
+    visible: data.visible !== false,
+  };
+}
+
 function parseRemoteSubject(docId: string, data: Record<string, unknown>): Subject | null {
   const name = typeof data.name === 'string' ? data.name.trim() : typeof data.title === 'string' ? data.title.trim() : '';
   if (!name) return null;
@@ -150,6 +229,8 @@ function parseRemoteSubject(docId: string, data: Record<string, unknown>): Subje
     chapters,
     description: typeof data.description === 'string' ? data.description.trim() : undefined,
     color: typeof data.color === 'string' && data.color.trim() ? data.color.trim() : 'blue',
+    className: typeof data.className === 'string' && data.className.trim() ? data.className.trim() : undefined,
+    classId: typeof data.classId === 'string' && data.classId.trim() ? data.classId.trim() : undefined,
     isStarter: false,
   };
 }
@@ -161,6 +242,8 @@ function parseRemoteChapter(docId: string, data: Record<string, unknown>): RawCh
     id: docId,
     subjectId: typeof data.subjectId === 'string' ? data.subjectId.trim() : undefined,
     subject: typeof data.subject === 'string' ? data.subject.trim() : typeof data.subjectName === 'string' ? data.subjectName.trim() : undefined,
+    className: typeof data.className === 'string' && data.className.trim() ? data.className.trim() : undefined,
+    classId: typeof data.classId === 'string' && data.classId.trim() ? data.classId.trim() : undefined,
     name,
   };
 }
@@ -168,7 +251,8 @@ function parseRemoteChapter(docId: string, data: Record<string, unknown>): RawCh
 function parseRemoteQuestion(
   docId: string,
   data: Record<string, unknown>,
-  subjectLookup: Map<string, string>
+  subjectLookup: Map<string, string>,
+  subjectClassMap: Map<string, { className?: string; classId?: string }>
 ): Question | null {
   const rawText =
     typeof data.text === 'string'
@@ -220,6 +304,18 @@ function parseRemoteQuestion(
     resolvedSubjectId = slugifySubject(rawSubjectName);
   }
 
+  const fallbackClass = subjectClassMap.get(resolvedSubjectId);
+  const className =
+    typeof data.className === 'string' && data.className.trim()
+      ? data.className.trim()
+      : typeof data.class === 'string' && data.class.trim()
+        ? data.class.trim()
+        : fallbackClass?.className;
+  const classId =
+    typeof data.classId === 'string' && data.classId.trim()
+      ? data.classId.trim()
+      : fallbackClass?.classId;
+
   const now = Date.now();
   const language: Language =
     data.language === 'Hindi' || data.language === 'English'
@@ -234,6 +330,8 @@ function parseRemoteQuestion(
     id: typeof data.id === 'string' && data.id.trim() ? data.id.trim() : docId,
     subjectId: resolvedSubjectId,
     subject: rawSubjectName || undefined,
+    className: className || undefined,
+    classId: classId || undefined,
     chapter: typeof data.chapter === 'string' && data.chapter.trim() ? data.chapter.trim() : 'General',
     text: rawText,
     options,
@@ -272,6 +370,13 @@ function parseRemoteTestSet(
     name,
     description: typeof data.description === 'string' ? data.description.trim() : '',
     subjectId: resolvedSub,
+    className:
+      typeof data.className === 'string' && data.className.trim()
+        ? data.className.trim()
+        : typeof data.class === 'string' && data.class.trim()
+          ? data.class.trim()
+          : undefined,
+    classId: typeof data.classId === 'string' && data.classId.trim() ? data.classId.trim() : undefined,
     questionIds,
     questionCount:
       typeof data.questionCount === 'number' && data.questionCount > 0
@@ -286,6 +391,8 @@ function parseRemoteTestSet(
 }
 
 export interface StoreView {
+  classes: ClassItem[];
+  banners: BannerItem[];
   subjects: Subject[];
   questions: Question[];
   customTestSets: CustomTestSet[];
@@ -339,6 +446,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   // Remote Firestore read-only snapshots
+  const [remoteClasses, setRemoteClasses] = useState<ClassItem[]>([]);
+  const [remoteBanners, setRemoteBanners] = useState<BannerItem[]>([]);
   const [remoteSubjects, setRemoteSubjects] = useState<Subject[]>([]);
   const [remoteChapters, setRemoteChapters] = useState<RawChapterDoc[]>([]);
   const [remoteRawQuestions, setRemoteRawQuestions] = useState<Array<{ id: string; data: Record<string, unknown> }>>([]);
@@ -349,6 +458,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     remoteQuestionCount: 0,
     remoteSubjectCount: 0,
     remoteTestSetCount: 0,
+    remoteClassCount: 0,
+    remoteBannerCount: 0,
     lastSyncedAt: null,
   });
 
@@ -452,13 +563,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // One-time getDocs refresh (also acts as explicit fallback/sync button)
   const refreshQuestionBank = useCallback(async () => {
     try {
-      const [subSnap, chapSnap, qSnap, tsSnap] = await Promise.all([
+      const [clsSnap, banSnap, subSnap, chapSnap, qSnap, tsSnap] = await Promise.all([
+        getDocs(query(collection(db, 'classes'), limit(50))),
+        getDocs(query(collection(db, 'banners'), limit(30))),
         getDocs(query(collection(db, 'subjects'), limit(100))),
         getDocs(query(collection(db, 'chapters'), limit(300))),
         getDocs(query(collection(db, 'questions'), limit(500))),
         getDocs(query(collection(db, 'testSets'), limit(100))),
       ]);
 
+      setRemoteClasses(
+        clsSnap.docs
+          .map((d, i) => parseRemoteClass(d.id, d.data() as Record<string, unknown>, i))
+          .filter((c): c is ClassItem => c !== null)
+      );
+      setRemoteBanners(
+        banSnap.docs
+          .map((d, i) => parseRemoteBanner(d.id, d.data() as Record<string, unknown>, i))
+          .filter((b): b is BannerItem => b !== null)
+      );
       setRemoteSubjects(
         subSnap.docs
           .map((d) => parseRemoteSubject(d.id, d.data() as Record<string, unknown>))
@@ -481,6 +604,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         remoteQuestionCount: qSnap.size,
         remoteSubjectCount: subSnap.size,
         remoteTestSetCount: tsSnap.size,
+        remoteClassCount: clsSnap.size,
+        remoteBannerCount: banSnap.size,
         lastSyncedAt: Date.now(),
       });
     } catch (err) {
@@ -499,7 +624,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     testFirestoreConnection().then((ok) => {
       if (!active) return;
       if (!ok) {
-        // Still keep listeners attached; if truly offline they fall back cleanly
         refreshQuestionBank().catch(() => undefined);
       }
     });
@@ -513,6 +637,40 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         errorMessage: undefined,
       }));
     };
+
+    const unsubClasses = onSnapshot(
+      query(collection(db, 'classes'), limit(50)),
+      (snap) => {
+        if (!active) return;
+        const parsed = snap.docs
+          .map((d, i) => parseRemoteClass(d.id, d.data() as Record<string, unknown>, i))
+          .filter((c): c is ClassItem => c !== null);
+        setRemoteClasses(parsed);
+        setSyncStatus((prev) => ({ ...prev, remoteClassCount: parsed.length }));
+        markLive();
+      },
+      (err) => {
+        const info = handleFirestoreError(err, OperationType.LIST, 'classes');
+        if (active) setSyncStatus((prev) => ({ ...prev, state: 'offline', errorMessage: info.error }));
+      }
+    );
+
+    const unsubBanners = onSnapshot(
+      query(collection(db, 'banners'), limit(30)),
+      (snap) => {
+        if (!active) return;
+        const parsed = snap.docs
+          .map((d, i) => parseRemoteBanner(d.id, d.data() as Record<string, unknown>, i))
+          .filter((b): b is BannerItem => b !== null);
+        setRemoteBanners(parsed);
+        setSyncStatus((prev) => ({ ...prev, remoteBannerCount: parsed.length }));
+        markLive();
+      },
+      (err) => {
+        const info = handleFirestoreError(err, OperationType.LIST, 'banners');
+        if (active) setSyncStatus((prev) => ({ ...prev, state: 'offline', errorMessage: info.error }));
+      }
+    );
 
     const unsubSubjects = onSnapshot(
       query(collection(db, 'subjects'), limit(100)),
@@ -579,6 +737,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     return () => {
       active = false;
+      unsubClasses();
+      unsubBanners();
       unsubSubjects();
       unsubChapters();
       unsubQuestions();
@@ -586,10 +746,44 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [refreshQuestionBank]);
 
-  // Merge Built-in + Local + Firestore Subjects, Chapters, Questions, and Test Sets (deduplicated)
+  // Merge Built-in + Local + Firestore Classes, Banners, Subjects, Chapters, Questions, and Test Sets (deduplicated)
   const mergedData = useMemo(() => {
+    // 0. Merge Classes: seed classes + Firestore classes deduped by normalized name (Firestore overrides seed metadata)
+    const classMap = new Map<string, ClassItem>();
+    STARTER_CLASSES.forEach((cls) => {
+      classMap.set(normalizeClassKey(cls.name), { ...cls });
+    });
+    remoteClasses.forEach((cls) => {
+      const key = normalizeClassKey(cls.name);
+      if (!key) return;
+      const existing = classMap.get(key);
+      if (existing) {
+        classMap.set(key, {
+          ...existing,
+          ...cls,
+          id: existing.id,
+          description: cls.description || existing.description,
+          thumbnailUrl: cls.thumbnailUrl || existing.thumbnailUrl,
+          color: cls.color || existing.color,
+          iconKey: cls.iconKey || existing.iconKey,
+          order: Number.isFinite(cls.order) ? cls.order : existing.order,
+          visible: cls.visible,
+        });
+      } else {
+        classMap.set(key, cls);
+      }
+    });
+    const visibleClasses = Array.from(classMap.values())
+      .filter((c) => c.visible !== false)
+      .sort((a, b) => a.order - b.order);
+
+    const visibleBanners = [...remoteBanners]
+      .filter((b) => b.visible !== false)
+      .sort((a, b) => a.order - b.order);
+
     const subjectMap = new Map<string, Subject>();
     const nameToId = new Map<string, string>();
+    const subjectClassMap = new Map<string, { className?: string; classId?: string }>();
 
     const upsertSubject = (sub: Subject) => {
       const normName = sub.name.trim().toLowerCase();
@@ -608,12 +802,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           ...prev,
           description: sub.description || prev.description,
           color: sub.color || prev.color,
+          className: sub.className || prev.className,
+          classId: sub.classId || prev.classId,
           chapters: mergedChapters,
         });
+        if (sub.className || sub.classId) {
+          subjectClassMap.set(existingId, { className: sub.className, classId: sub.classId });
+        }
         nameToId.set(normName, existingId);
         if (sub.id !== existingId) nameToId.set(sub.id.toLowerCase(), existingId);
       } else {
         subjectMap.set(sub.id, { ...sub, chapters: [...sub.chapters] });
+        if (sub.className || sub.classId) {
+          subjectClassMap.set(sub.id, { className: sub.className, classId: sub.classId });
+        }
         nameToId.set(normName, sub.id);
         nameToId.set(sub.id.toLowerCase(), sub.id);
       }
@@ -639,6 +841,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           id: createdId,
           name: ch.subject,
           chapters: [ch.name],
+          className: ch.className,
+          classId: ch.classId,
           color: 'indigo',
         });
         return;
@@ -653,7 +857,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
     // Parse Firestore questions and resolve their subject IDs
     const remoteQuestions = remoteRawQuestions
-      .map((item) => parseRemoteQuestion(item.id, item.data, nameToId))
+      .map((item) => parseRemoteQuestion(item.id, item.data, nameToId, subjectClassMap))
       .filter((q): q is Question => q !== null);
 
     // Ensure any newly referenced subjects/chapters from remote questions appear in subjects
@@ -663,6 +867,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           id: q.subjectId,
           name: q.subject || q.subjectId.replace(/-/g, ' '),
           chapters: q.chapter ? [q.chapter] : ['General'],
+          className: q.className,
+          classId: q.classId,
           color: 'cyan',
         });
       } else if (q.chapter) {
@@ -702,11 +908,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     });
 
     return {
+      classes: visibleClasses,
+      banners: visibleBanners,
       subjects: Array.from(subjectMap.values()),
       questions: Array.from(qByKey.values()),
       customTestSets: Array.from(testSetMap.values()),
     };
   }, [
+    remoteClasses,
+    remoteBanners,
     remoteSubjects,
     remoteChapters,
     remoteRawQuestions,
@@ -718,6 +928,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const store = useMemo<StoreView>(
     () => ({
+      classes: mergedData.classes,
+      banners: mergedData.banners,
       subjects: mergedData.subjects,
       questions: mergedData.questions,
       customTestSets: mergedData.customTestSets,
