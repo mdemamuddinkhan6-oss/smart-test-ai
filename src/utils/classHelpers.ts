@@ -15,11 +15,12 @@ export function normalizeClassKey(value?: string): string {
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9\u0900-\u097F]+/g, ' ')
-    .replace(/\s+/g, ' ');
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function doesItemMatchClass(
-  item: { className?: string; classId?: string },
+  item: { className?: string; classId?: string; class?: string },
   targetClass: Pick<ClassItem, 'id' | 'name'>
 ): boolean {
   const targetNameKey = normalizeClassKey(targetClass.name);
@@ -27,20 +28,21 @@ export function doesItemMatchClass(
 
   if (item.classId) {
     const itemIdKey = normalizeClassKey(item.classId);
-    if (itemIdKey === targetIdKey || itemIdKey === targetNameKey) return true;
+    if (itemIdKey && (itemIdKey === targetIdKey || itemIdKey === targetNameKey)) return true;
   }
-  if (item.className) {
-    const itemNameKey = normalizeClassKey(item.className);
-    if (itemNameKey === targetNameKey || itemNameKey === targetIdKey) return true;
+  const rawName = item.className || item.class;
+  if (rawName) {
+    const itemNameKey = normalizeClassKey(rawName);
+    if (itemNameKey && (itemNameKey === targetNameKey || itemNameKey === targetIdKey)) return true;
   }
   return false;
 }
 
 /**
- * Picks the best default class:
- * 1. Class with the highest number of questions.
- * 2. If tied (or 0 questions everywhere), prefer "Class 12 Arts" if present.
- * 3. Otherwise first available Firestore class.
+ * Picks the best default class on first visit:
+ * 1. Prefer "Class 12 Arts" if present in Firestore classes.
+ * 2. Otherwise pick the class with the highest number of questions.
+ * 3. Otherwise newest / first Firestore class.
  */
 export function pickDefaultClassId(classes: ClassItem[], questions: Question[]): string {
   if (classes.length === 0) return '';
@@ -52,8 +54,8 @@ export function pickDefaultClassId(classes: ClassItem[], questions: Question[]):
   }));
 
   scored.sort((a, b) => {
-    if (b.count !== a.count) return b.count - a.count;
     if (a.isClass12Arts !== b.isClass12Arts) return a.isClass12Arts ? -1 : 1;
+    if (b.count !== a.count) return b.count - a.count;
     return (b.cls.createdAt ?? 0) - (a.cls.createdAt ?? 0);
   });
 

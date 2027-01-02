@@ -4,7 +4,6 @@ import {
   Clock,
   Loader2,
   Play,
-  Plus,
   Shuffle,
   Sparkles,
   Zap,
@@ -28,7 +27,7 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
   initialSubjectId = 'all',
   onNavigate,
 }) => {
-  const { store, selectedClassId, aiStatus, startSession, addSubject, addQuestionsBulk, pushToast } = useStore();
+  const { store, selectedClassId, aiStatus, startSession, pushToast } = useStore();
 
   const [classId, setClassId] = useState<string>(initialClassId && initialClassId !== 'all' ? initialClassId : selectedClassId || 'all');
   const [subjectId, setSubjectId] = useState<string>(initialSubjectId || 'all');
@@ -39,9 +38,6 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
   const [timerMinutes, setTimerMinutes] = useState<number>(15);
   const [shuffleQuestions, setShuffleQuestions] = useState<boolean>(true);
   const [shuffleOptions, setShuffleOptions] = useState<boolean>(true);
-
-  const [newSubName, setNewSubName] = useState('');
-  const [showAddSub, setShowAddSub] = useState(false);
 
   // Shortfall modal state
   const [shortfallOpen, setShortfallOpen] = useState(false);
@@ -178,8 +174,6 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
         needsVerify: q.needsVerify,
       }));
 
-      addQuestionsBulk(newItems);
-
       const now = Date.now();
       const ephemeralQuestions: Question[] = newItems.map((q) => ({
         ...q,
@@ -189,30 +183,13 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
       }));
 
       setShortfallOpen(false);
-      pushToast('success', `Generated ${newItems.length} new questions and added them to your bank!`);
+      pushToast('success', `Generated ${newItems.length} new questions for this test session!`);
       launchWithPool([...matchingQuestions, ...ephemeralQuestions]);
     } catch {
       pushToast('error', 'Failed to reach AI generator. You can still start with available questions.');
     } finally {
       setGeneratingMissing(false);
     }
-  };
-
-  const handleAddCustomSubject = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = newSubName.trim();
-    if (!trimmed) return;
-    const created = addSubject({
-      name: trimmed,
-      chapters: ['General'],
-      description: 'Custom subject created by student.',
-      color: 'purple',
-    });
-    setSubjectId(created.id);
-    setChapter('all');
-    setNewSubName('');
-    setShowAddSub(false);
-    pushToast('success', `Subject "${created.name}" created.`);
   };
 
   return (
@@ -256,19 +233,9 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
           </div>
 
           <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Subject
-              </label>
-              <button
-                type="button"
-                onClick={() => setShowAddSub((v) => !v)}
-                className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-sky-400 hover:underline"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Custom
-              </button>
-            </div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Subject
+            </label>
             <select
               value={subjectId}
               onChange={(e) => {
@@ -287,24 +254,6 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
                 );
               })}
             </select>
-
-            {showAddSub && (
-              <form onSubmit={handleAddCustomSubject} className="mt-2.5 flex items-center gap-2">
-                <input
-                  type="text"
-                  value={newSubName}
-                  onChange={(e) => setNewSubName(e.target.value)}
-                  placeholder="Enter new subject name"
-                  className="flex-1 px-3 py-2 rounded-xl bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                />
-                <button
-                  type="submit"
-                  className="px-3.5 py-2 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 whitespace-nowrap"
-                >
-                  Add
-                </button>
-              </form>
-            )}
           </div>
 
           <div>

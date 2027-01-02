@@ -81,14 +81,27 @@ export interface CustomTestSet {
   name: string;
   description: string;
   subjectId: string; // 'all' or specific subject id
+  subject?: string;
   className?: string;
   classId?: string;
+  chapter?: string;
+  thumbnailUrl?: string;
   questionIds: string[];
   questionCount: number;
   mode: TestMode;
   timerMinutes: number;
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
+  createdAt: number;
+}
+
+export interface RemoteChapter {
+  id: string;
+  subjectId?: string;
+  subject?: string;
+  className?: string;
+  classId?: string;
+  name: string;
   createdAt: number;
 }
 
@@ -238,7 +251,7 @@ export type ClassTab = 'questions' | 'test' | 'videos' | 'pdf';
 
 export interface AppNotification {
   id: string;
-  kind: 'question' | 'video' | 'banner' | 'testSet';
+  kind: 'question' | 'video' | 'banner' | 'testSet' | 'class';
   title: string;
   className?: string;
   classId?: string;

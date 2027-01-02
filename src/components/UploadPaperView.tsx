@@ -5,7 +5,6 @@ import {
   Loader2,
   Play,
   Plus,
-  Save,
   Sparkles,
   Trash2,
   Wand2,
@@ -22,7 +21,7 @@ interface UploadPaperViewProps {
 }
 
 export const UploadPaperView: React.FC<UploadPaperViewProps> = ({ onNavigate }) => {
-  const { store, aiStatus, startSession, addQuestionsBulk, pushToast } = useStore();
+  const { store, aiStatus, startSession, pushToast } = useStore();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [ocrLang, setOcrLang] = useState<'eng+hin' | 'eng' | 'hin'>('eng+hin');
@@ -199,28 +198,6 @@ export const UploadPaperView: React.FC<UploadPaperViewProps> = ({ onNavigate }) 
     });
     startSession(session);
     onNavigate('test-engine');
-  };
-
-  const handleSaveToBank = () => {
-    const valid = drafts.filter((d) => d.text.trim().length > 0 && d.options.every((o) => o.trim().length > 0));
-    if (valid.length === 0) {
-      pushToast('warning', 'No complete questions (with all 4 options) to save.');
-      return;
-    }
-    const saved = addQuestionsBulk(
-      valid.map((d) => ({
-        subjectId,
-        chapter: chapter.trim() || 'Uploaded Paper',
-        text: d.text.trim(),
-        options: d.options.map((o) => o.trim()) as [string, string, string, string],
-        correctIndex: d.correctIndex,
-        explanation: d.explanation.trim(),
-        difficulty: d.difficulty,
-        language: d.language,
-        needsVerify: d.needsVerify || d.correctIndex < 0,
-      }))
-    );
-    pushToast('success', `Saved ${saved} question${saved === 1 ? '' : 's'} to the shared question bank!`);
   };
 
   return (
@@ -422,13 +399,6 @@ export const UploadPaperView: React.FC<UploadPaperViewProps> = ({ onNavigate }) 
                 className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
               >
                 <Plus className="w-3.5 h-3.5" /> Add Q
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveToBank}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white"
-              >
-                <Save className="w-3.5 h-3.5" /> Save to Bank
               </button>
               <button
                 type="button"

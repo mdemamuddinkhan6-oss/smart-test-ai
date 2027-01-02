@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -13,6 +13,7 @@ import {
   MoreVertical,
   Play,
   RefreshCw,
+  Settings,
   Sparkles,
   Sun,
   User,
@@ -21,7 +22,6 @@ import {
   X,
 } from 'lucide-react';
 import { AiGeneratorView } from './components/AiGeneratorView';
-import { ClassDetailView } from './components/ClassDetailView';
 import { HomeDashboard } from './components/HomeDashboard';
 import { Logo } from './components/Logo';
 import { MistakesView } from './components/MistakesView';
@@ -33,13 +33,12 @@ import { TestEngine } from './components/TestEngine';
 import { ToastContainer } from './components/Toast';
 import { UploadPaperView } from './components/UploadPaperView';
 import { VideoGeneratorView } from './components/VideoGeneratorView';
-import { StoreProvider, useStore } from './context/StoreContext';
+import { APP_VERSION, StoreProvider, type ToastActionTarget, useStore } from './context/StoreContext';
 import type { AppNotification, AppView, ClassTab } from './types';
-import { doesItemMatchClass } from './utils/classHelpers';
+import { CLASS_GRADIENTS, doesItemMatchClass } from './utils/classHelpers';
 
 const NAV_ITEMS: Array<{ id: AppView; label: string; icon: React.FC<{ className?: string }> }> = [
-  { id: 'dashboard', label: 'Dashboard', icon: Home },
-  { id: 'class-detail', label: 'My Class', icon: GraduationCap },
+  { id: 'dashboard', label: 'Home', icon: Home },
   { id: 'start-test', label: 'Start Test', icon: Play },
   { id: 'video-generator', label: 'Video Generator', icon: Film },
   { id: 'upload-paper', label: 'Upload Paper', icon: FileUp },
@@ -49,8 +48,8 @@ const NAV_ITEMS: Array<{ id: AppView; label: string; icon: React.FC<{ className?
 ];
 
 const VIEW_TITLES: Record<AppView, string> = {
-  dashboard: 'Dashboard',
-  'class-detail': 'Class Overview',
+  dashboard: 'Home',
+  'class-detail': 'Home',
   'start-test': 'Start New Test',
   'test-engine': 'Live Test',
   result: 'Test Result',
@@ -63,7 +62,6 @@ const VIEW_TITLES: Record<AppView, string> = {
 
 const VALID_VIEWS = new Set<AppView>([
   'dashboard',
-  'class-detail',
   'start-test',
   'test-engine',
   'result',
@@ -96,7 +94,9 @@ function parseNavStateFromUrl(hasActiveSession: boolean, fallbackClassId: string
     const v = params.get('v') as AppView | null;
     const c = params.get('c');
     const t = params.get('t') as ClassTab | null;
-    if (v && VALID_VIEWS.has(v)) {
+    if (v === 'class-detail') {
+      defaults.view = 'dashboard';
+    } else if (v && VALID_VIEWS.has(v)) {
       if (v === 'test-engine' && !hasActiveSession) {
         defaults.view = 'dashboard';
       } else if (v === 'result') {
@@ -116,17 +116,17 @@ function parseNavStateFromUrl(hasActiveSession: boolean, fallbackClassId: string
 function buildSearchUrl(state: NavHistoryState): string {
   if (typeof window === 'undefined') return '';
   const url = new URL(window.location.href);
-  if (state.view === 'dashboard') {
+  if (state.view === 'dashboard' || state.view === 'class-detail') {
     url.searchParams.delete('v');
-    url.searchParams.delete('t');
     if (state.classId) url.searchParams.set('c', state.classId);
     else url.searchParams.delete('c');
+    if (state.classTab !== 'questions') url.searchParams.set('t', state.classTab);
+    else url.searchParams.delete('t');
   } else {
     url.searchParams.set('v', state.view);
     if (state.classId) url.searchParams.set('c', state.classId);
     else url.searchParams.delete('c');
-    if (state.view === 'class-detail') url.searchParams.set('t', state.classTab);
-    else url.searchParams.delete('t');
+    url.searchParams.delete('t');
   }
   return `${url.pathname}${url.search}${url.hash}`;
 }
@@ -151,11 +151,19 @@ const AppShell: React.FC = () => {
     parseNavStateFromUrl(Boolean(activeSession), selectedClassId)
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [classMenuOpen, setClassMenuOpen] = useState(false);
+  const [classDrawerOpen, setClassDrawerOpen] = useState(false);
   const [syncingManual, setSyncingManual] = useState(false);
-  const classMenuRef = useRef<HTMLDivElement | null>(null);
+  const [drawerThumbFailed, setDrawerThumbFailed] = useState<Record<string, boolean>>({});
 
   const activeClassId = selectedClassId || navState.classId;
+
+  // Keep document title reflective of active class
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title = selectedClass
+      ? `${selectedClass.name} | SMART TEST AI`
+      : 'SMART TEST AI — Learn • Practice • Test • Improve';
+  }, [selectedClass]);
 
   // Keep localStorage selectedClass synced if URL ?c=... specified a valid class on cold load
   useEffect(() => {
@@ -166,22 +174,13 @@ const AppShell: React.FC = () => {
   }, [store.classes.length]);
 
   useEffect(() => {
-    if (!classMenuOpen) return;
-    const onOutside = (e: MouseEvent) => {
-      if (classMenuRef.current && !classMenuRef.current.contains(e.target as Node)) {
-        setClassMenuOpen(false);
-      }
-    };
+    if (!classDrawerOpen) return;
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setClassMenuOpen(false);
+      if (e.key === 'Escape') setClassDrawerOpen(false);
     };
-    window.addEventListener('mousedown', onOutside);
     window.addEventListener('keydown', onEsc);
-    return () => {
-      window.removeEventListener('mousedown', onOutside);
-      window.removeEventListener('keydown', onEsc);
-    };
-  }, [classMenuOpen]);
+    return () => window.removeEventListener('keydown', onEsc);
+  }, [classDrawerOpen]);
 
   // Browser History API initialization + Android hardware Back support page-by-page
   useEffect(() => {
@@ -190,19 +189,22 @@ const AppShell: React.FC = () => {
 
     const handlePopState = (event: PopStateEvent) => {
       const incoming = event.state as Partial<NavHistoryState> | null;
-      if (incoming && incoming.view && VALID_VIEWS.has(incoming.view)) {
-        if (incoming.classId) selectClass(incoming.classId);
-        setNavState({
-          view: incoming.view,
-          classId: incoming.classId || '',
-          classTab: incoming.classTab && VALID_TABS.has(incoming.classTab) ? incoming.classTab : 'questions',
-          quickSubjectId: incoming.quickSubjectId || 'all',
-        });
+      if (incoming && incoming.view) {
+        const mappedView = incoming.view === 'class-detail' ? 'dashboard' : incoming.view;
+        if (VALID_VIEWS.has(mappedView)) {
+          if (incoming.classId) selectClass(incoming.classId);
+          setNavState({
+            view: mappedView,
+            classId: incoming.classId || '',
+            classTab: incoming.classTab && VALID_TABS.has(incoming.classTab) ? incoming.classTab : 'questions',
+            quickSubjectId: incoming.quickSubjectId || 'all',
+          });
+        }
       } else {
         setNavState(parseNavStateFromUrl(Boolean(activeSession), selectedClassId));
       }
       setMobileMenuOpen(false);
-      setClassMenuOpen(false);
+      setClassDrawerOpen(false);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     };
 
@@ -212,19 +214,23 @@ const AppShell: React.FC = () => {
   }, []);
 
   const commitNavigation = useCallback((next: NavHistoryState) => {
+    const normalized: NavHistoryState = {
+      ...next,
+      view: next.view === 'class-detail' ? 'dashboard' : next.view,
+    };
     setNavState((prev) => {
       const sameTarget =
-        prev.view === next.view &&
-        prev.classId === next.classId &&
-        prev.classTab === next.classTab &&
-        prev.quickSubjectId === next.quickSubjectId;
+        prev.view === normalized.view &&
+        prev.classId === normalized.classId &&
+        prev.classTab === normalized.classTab &&
+        prev.quickSubjectId === normalized.quickSubjectId;
       if (!sameTarget && typeof window !== 'undefined') {
-        window.history.pushState(next, '', buildSearchUrl(next));
+        window.history.pushState(normalized, '', buildSearchUrl(normalized));
       }
-      return next;
+      return normalized;
     });
     setMobileMenuOpen(false);
-    setClassMenuOpen(false);
+    setClassDrawerOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -239,12 +245,12 @@ const AppShell: React.FC = () => {
     [commitNavigation, navState, activeClassId]
   );
 
-  // Selecting class from ⋮ menu OR class thumbnail selects globally, saves to localStorage, and opens ONLY that class
-  const handleSelectAndOpenClass = useCallback(
+  // Selecting class from top-right ⋮ drawer closes drawer, saves to localStorage, and renders ONLY that class on Home
+  const handleSelectClassFromDrawer = useCallback(
     (classId: string, tab: ClassTab = 'questions') => {
       selectClass(classId);
       commitNavigation({
-        view: 'class-detail',
+        view: 'dashboard',
         classId,
         classTab: tab,
         quickSubjectId: 'all',
@@ -257,7 +263,7 @@ const AppShell: React.FC = () => {
     (tab: ClassTab) => {
       commitNavigation({
         ...navState,
-        view: 'class-detail',
+        view: 'dashboard',
         classId: activeClassId,
         classTab: tab,
       });
@@ -321,7 +327,7 @@ const AppShell: React.FC = () => {
   const handleSelectNotification = useCallback(
     (item: AppNotification) => {
       if (item.classId) {
-        handleSelectAndOpenClass(item.classId, item.targetTab);
+        handleSelectClassFromDrawer(item.classId, item.targetTab);
         return;
       }
       if (item.kind === 'video') {
@@ -332,7 +338,37 @@ const AppShell: React.FC = () => {
         navigate('dashboard');
       }
     },
-    [handleSelectAndOpenClass, navigate]
+    [handleSelectClassFromDrawer, navigate]
+  );
+
+  const handleToastAction = useCallback(
+    (target: ToastActionTarget) => {
+      const matched =
+        (target.classId && store.classes.find((c) => c.id === target.classId)) ||
+        ((target.classId || target.className) &&
+          store.classes.find((c) =>
+            doesItemMatchClass({ classId: target.classId, className: target.className }, c)
+          ));
+
+      const destTab: ClassTab = target.targetTab || 'questions';
+      if (matched) {
+        handleSelectClassFromDrawer(matched.id, destTab);
+        return;
+      }
+      if (target.kind === 'video') {
+        navigate('video-generator');
+      } else if (target.kind === 'testSet') {
+        navigate('start-test');
+      } else {
+        commitNavigation({
+          view: 'dashboard',
+          classId: activeClassId,
+          classTab: destTab,
+          quickSubjectId: 'all',
+        });
+      }
+    },
+    [store.classes, handleSelectClassFromDrawer, navigate, commitNavigation, activeClassId]
   );
 
   const handleManualSync = async () => {
@@ -355,14 +391,14 @@ const AppShell: React.FC = () => {
 
   const syncLabel =
     syncStatus.state === 'live'
-      ? 'Live Firestore connected'
+      ? 'Live Firestore synced'
       : syncStatus.state === 'connecting'
         ? 'Connecting Firestore…'
         : 'Offline';
 
   return (
     <div className="min-h-screen app-backdrop flex overflow-x-hidden">
-      {/* Desktop Sidebar */}
+      {/* Desktop Sidebar (NO class list here — classes live in top-right ⋮ drawer) */}
       {!inTestEngine && (
         <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 lg:left-0 bg-white/85 dark:bg-[#080f22]/90 backdrop-blur-xl border-r border-slate-200/80 dark:border-slate-800/80 z-30">
           <div className="px-5 py-5 border-b border-slate-200/70 dark:border-slate-800/70">
@@ -379,13 +415,7 @@ const AppShell: React.FC = () => {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    if (item.id === 'class-detail' && activeClassId) {
-                      handleSelectAndOpenClass(activeClassId, classTab);
-                    } else {
-                      navigate(item.id);
-                    }
-                  }}
+                  onClick={() => navigate(item.id)}
                   className={`w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap ${
                     active
                       ? 'brand-gradient-bg text-white shadow-sm'
@@ -394,9 +424,7 @@ const AppShell: React.FC = () => {
                 >
                   <span className="flex items-center gap-3 min-w-0">
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">
-                      {item.id === 'class-detail' && selectedClass ? selectedClass.name : item.label}
-                    </span>
+                    <span className="truncate">{item.label}</span>
                   </span>
                   {item.id === 'mistakes' && store.mistakes.length > 0 && (
                     <span
@@ -474,7 +502,7 @@ const AppShell: React.FC = () => {
         </aside>
       )}
 
-      {/* Mobile Slide-Over Drawer */}
+      {/* Left Mobile Navigation Drawer (NO class list here either) */}
       {mobileMenuOpen && (
         <div
           className="fixed inset-0 z-50 lg:hidden bg-slate-950/60 backdrop-blur-sm animate-fade-in"
@@ -504,13 +532,7 @@ const AppShell: React.FC = () => {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => {
-                      if (item.id === 'class-detail' && activeClassId) {
-                        handleSelectAndOpenClass(activeClassId, classTab);
-                      } else {
-                        navigate(item.id);
-                      }
-                    }}
+                    onClick={() => navigate(item.id)}
                     className={`w-full flex items-center justify-between gap-2 px-3.5 py-3 rounded-xl text-sm font-medium ${
                       active
                         ? 'brand-gradient-bg text-white'
@@ -519,9 +541,7 @@ const AppShell: React.FC = () => {
                   >
                     <span className="flex items-center gap-3 min-w-0">
                       <Icon className="w-4 h-4 shrink-0" />
-                      <span className="truncate">
-                        {item.id === 'class-detail' && selectedClass ? selectedClass.name : item.label}
-                      </span>
+                      <span className="truncate">{item.label}</span>
                     </span>
                     {item.id === 'mistakes' && store.mistakes.length > 0 && (
                       <span className="text-xs font-mono-num">{store.mistakes.length}</span>
@@ -579,6 +599,158 @@ const AppShell: React.FC = () => {
         </div>
       )}
 
+      {/* Right-Side ⋮ Drawer: "Class Select karo" + Firestore Classes + Settings/Profile/Developer */}
+      {classDrawerOpen && !inTestEngine && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex justify-end animate-fade-in"
+          onClick={() => setClassDrawerOpen(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Class Select karo"
+        >
+          <aside
+            className="w-80 max-w-[88vw] h-full bg-white dark:bg-[#080f22] border-l border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
+                  Class Select karo
+                </h2>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Switch active class ({store.classes.length})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setClassDrawerOpen(false)}
+                className="p-2 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800"
+                aria-label="Close class selector"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-3 space-y-2">
+              {store.classes.length === 0 ? (
+                <div className="rounded-2xl p-6 text-center text-xs text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700">
+                  {syncStatus.state === 'connecting'
+                    ? 'Loading classes from Firestore…'
+                    : 'No classes available yet.'}
+                </div>
+              ) : (
+                store.classes.map((cls) => {
+                  const isSelected = cls.id === activeClassId;
+                  const qCount = classQuestionCounts.get(cls.id) ?? 0;
+                  const grad = CLASS_GRADIENTS[cls.color ?? 'blue'] ?? CLASS_GRADIENTS.blue;
+                  const showThumb = Boolean(cls.thumbnailUrl) && !drawerThumbFailed[cls.id];
+
+                  return (
+                    <button
+                      key={cls.id}
+                      type="button"
+                      onClick={() => handleSelectClassFromDrawer(cls.id, 'questions')}
+                      className={`w-full p-2.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition-all ${
+                        isSelected
+                          ? 'bg-blue-600/12 dark:bg-sky-500/15 border-blue-500/50 text-blue-700 dark:text-sky-300 shadow-sm'
+                          : 'bg-slate-50/70 dark:bg-slate-900/60 border-slate-200/80 dark:border-slate-800 text-slate-800 dark:text-slate-200 hover:border-blue-400/60'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className={`relative w-11 h-11 rounded-xl overflow-hidden shrink-0 bg-gradient-to-br ${grad} flex items-center justify-center text-white`}>
+                          {showThumb ? (
+                            <img
+                              src={cls.thumbnailUrl}
+                              alt={cls.name}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setDrawerThumbFailed((prev) => ({ ...prev, [cls.id]: true }))
+                              }
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <GraduationCap className="w-5 h-5" />
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold truncate">{cls.name}</div>
+                          <div className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
+                            {qCount} Qs
+                          </div>
+                        </div>
+                      </div>
+
+                      {isSelected && (
+                        <span className="w-6 h-6 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
+                          <Check className="w-3.5 h-3.5" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2.5 bg-slate-50/80 dark:bg-[#060b19]/70">
+              <button
+                type="button"
+                onClick={() => navigate('profile')}
+                className="w-full flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:border-blue-400 transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Settings className="w-4 h-4 text-blue-500" />
+                  Profile & Settings
+                </span>
+                <span className="text-[11px] text-slate-400 truncate max-w-[90px]">
+                  {store.profile.name}
+                </span>
+              </button>
+
+              <div className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200"
+                >
+                  {store.settings.theme === 'dark' ? (
+                    <Sun className="w-3.5 h-3.5 text-amber-400" />
+                  ) : (
+                    <Moon className="w-3.5 h-3.5 text-indigo-500" />
+                  )}
+                  {store.settings.theme === 'dark' ? 'Light' : 'Dark'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateSettings({ soundEnabled: !store.settings.soundEnabled })}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200"
+                >
+                  {store.settings.soundEnabled ? (
+                    <Volume2 className="w-3.5 h-3.5 text-emerald-500" />
+                  ) : (
+                    <VolumeX className="w-3.5 h-3.5" />
+                  )}
+                  {store.settings.soundEnabled ? 'Sound' : 'Muted'}
+                </button>
+              </div>
+
+              <div className="pt-2 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                <span className="flex items-center gap-1">
+                  {syncStatus.state === 'live' ? (
+                    <Cloud className="w-3 h-3 text-emerald-500" />
+                  ) : (
+                    <CloudOff className="w-3 h-3 text-amber-500" />
+                  )}
+                  {syncStatus.state === 'live' ? 'Live' : 'Sync'}
+                </span>
+                <span className="font-semibold text-slate-700 dark:text-slate-300">
+                  Developer: EZAAN • {APP_VERSION}
+                </span>
+              </div>
+            </div>
+          </aside>
+        </div>
+      )}
+
       {/* Main Content Area */}
       <div className={`flex-1 flex flex-col min-w-0 ${!inTestEngine ? 'lg:pl-64' : ''}`}>
         {/* Top Header */}
@@ -604,16 +776,16 @@ const AppShell: React.FC = () => {
               </button>
 
               <span className="hidden lg:inline text-sm font-semibold text-slate-800 dark:text-slate-100 truncate">
-                {VIEW_TITLES[view]}
+                {view === 'dashboard' && selectedClass ? selectedClass.name : VIEW_TITLES[view]}
               </span>
 
-              {/* Always-visible Active Class Indicator in Top Header */}
+              {/* Always-visible Active Class Title Pill in Top Header */}
               {selectedClass && (
                 <button
                   type="button"
-                  onClick={() => handleSelectAndOpenClass(selectedClass.id, 'questions')}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600/12 dark:bg-sky-500/15 border border-blue-500/30 text-blue-700 dark:text-sky-300 text-xs font-bold truncate max-w-[155px] sm:max-w-[240px] hover:bg-blue-600/20 transition-colors"
-                  title={`Selected Class: ${selectedClass.name}`}
+                  onClick={() => setClassDrawerOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-600/12 dark:bg-sky-500/15 border border-blue-500/30 text-blue-700 dark:text-sky-300 text-xs font-bold truncate max-w-[165px] sm:max-w-[260px] hover:bg-blue-600/20 transition-colors"
+                  title={`Active Class: ${selectedClass.name} (tap to change)`}
                 >
                   <GraduationCap className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{selectedClass.name}</span>
@@ -637,7 +809,7 @@ const AppShell: React.FC = () => {
                 )}
               </button>
 
-              {/* Notifications Bell with Red Badge */}
+              {/* Live Notifications Bell with Red Badge */}
               <NotificationBell onSelectNotification={handleSelectNotification} />
 
               <button
@@ -654,100 +826,31 @@ const AppShell: React.FC = () => {
                 )}
               </button>
 
-              {/* Top-Right Three-Dot (⋮) Class Select karo Menu */}
-              <div ref={classMenuRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setClassMenuOpen((v) => !v)}
-                  className="p-2 rounded-xl text-slate-700 dark:text-slate-100 bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors"
-                  aria-label="Class Select karo"
-                  aria-expanded={classMenuOpen}
-                  title="Class Select karo"
-                >
-                  <MoreVertical className="w-4 h-4" />
-                </button>
-
-                {classMenuOpen && (
-                  <div
-                    className="fixed sm:absolute right-2 sm:right-0 top-14 sm:top-11 w-[calc(100vw-1rem)] sm:w-72 max-w-[300px] rounded-2xl bg-white dark:bg-[#0d162d] border border-slate-200 dark:border-slate-700 shadow-2xl z-50 overflow-hidden animate-fade-in"
-                    role="menu"
-                    aria-label="Class Select karo"
-                  >
-                    <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                      <span className="text-sm font-bold text-slate-900 dark:text-white">
-                        Class Select karo
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => setClassMenuOpen(false)}
-                        className="p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white"
-                        aria-label="Close class menu"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-
-                    <div className="max-h-72 overflow-y-auto py-1.5">
-                      {store.classes.length === 0 ? (
-                        <div className="px-4 py-5 text-center text-xs text-slate-500 dark:text-slate-400">
-                          No Firestore classes available yet.
-                        </div>
-                      ) : (
-                        store.classes.map((cls) => {
-                          const isSelected = cls.id === activeClassId;
-                          const qCount = classQuestionCounts.get(cls.id) ?? 0;
-                          return (
-                            <button
-                              key={cls.id}
-                              type="button"
-                              role="menuitemradio"
-                              aria-checked={isSelected}
-                              onClick={() => handleSelectAndOpenClass(cls.id, 'questions')}
-                              className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-2 transition-colors ${
-                                isSelected
-                                  ? 'bg-blue-600/12 dark:bg-sky-500/15 text-blue-700 dark:text-sky-300 font-bold'
-                                  : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800/70'
-                              }`}
-                            >
-                              <span className="flex items-center gap-2 min-w-0">
-                                <GraduationCap className="w-4 h-4 shrink-0" />
-                                <span className="text-xs sm:text-sm truncate">{cls.name}</span>
-                              </span>
-                              <span className="flex items-center gap-1.5 shrink-0">
-                                <span className="text-[11px] font-mono-num text-slate-500 dark:text-slate-400">
-                                  {qCount} Qs
-                                </span>
-                                {isSelected && <Check className="w-4 h-4 text-blue-600 dark:text-sky-400" />}
-                              </span>
-                            </button>
-                          );
-                        })
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
+              {/* Top-Right Three-Dot (⋮) Side Drawer Trigger */}
+              <button
+                type="button"
+                onClick={() => setClassDrawerOpen(true)}
+                className="p-2 rounded-xl text-slate-700 dark:text-slate-100 bg-slate-100/80 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition-colors"
+                aria-label="Class Select karo"
+                aria-expanded={classDrawerOpen}
+                title="Class Select karo"
+              >
+                <MoreVertical className="w-4 h-4" />
+              </button>
             </div>
           </header>
         )}
 
         <main className="flex-1 px-3 sm:px-6 lg:px-8 py-5 sm:py-8 pb-20 lg:pb-10 w-full max-w-7xl mx-auto min-w-0">
-          {view === 'dashboard' && (
+          {(view === 'dashboard' || view === 'class-detail') && (
             <HomeDashboard
-              onNavigate={navigate}
-              onOpenClass={(cid) => handleSelectAndOpenClass(cid, 'questions')}
-              onStartQuickSubject={handleStartQuickSubject}
-              onViewAttempt={handleViewAttempt}
-            />
-          )}
-          {view === 'class-detail' && (
-            <ClassDetailView
-              classId={activeClassId}
-              activeTab={classTab}
+              classTab={classTab}
               onTabChange={handleClassTabChange}
               onNavigate={navigate}
               onConfigureTest={handleConfigureClassTest}
               onGenerateVideo={handleOpenVideoGenerator}
+              onStartQuickSubject={handleStartQuickSubject}
+              onViewAttempt={handleViewAttempt}
             />
           )}
           {view === 'start-test' && (
@@ -774,18 +877,19 @@ const AppShell: React.FC = () => {
           {!inTestEngine && (
             <footer className="mt-10 pt-5 border-t border-slate-200/70 dark:border-slate-800/70 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
               <span>SMART TEST AI · Learn • Practice • Test • Improve</span>
-              <span className="font-semibold text-slate-700 dark:text-slate-300">Developer: EZAAN</span>
+              <span className="font-semibold text-slate-700 dark:text-slate-300">
+                Developer: EZAAN • {APP_VERSION}
+              </span>
             </footer>
           )}
         </main>
       </div>
 
-      {/* Compact Mobile Bottom Navigation */}
+      {/* Compact Mobile Bottom Navigation (5 items, zero class list) */}
       {!inTestEngine && (
-        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-20 h-14 bg-white/95 dark:bg-[#080f22]/95 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800 grid grid-cols-6 items-center px-0.5">
+        <nav className="lg:hidden fixed bottom-0 inset-x-0 z-20 h-14 bg-white/95 dark:bg-[#080f22]/95 backdrop-blur-lg border-t border-slate-200 dark:border-slate-800 grid grid-cols-5 items-center px-1">
           {([
             { id: 'dashboard', label: 'Home', icon: Home },
-            { id: 'class-detail', label: 'Class', icon: GraduationCap },
             { id: 'start-test', label: 'Test', icon: Play },
             { id: 'video-generator', label: 'Video', icon: Film },
             { id: 'ai-generator', label: 'AI', icon: Sparkles },
@@ -797,13 +901,7 @@ const AppShell: React.FC = () => {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  if (item.id === 'class-detail' && activeClassId) {
-                    handleSelectAndOpenClass(activeClassId, classTab);
-                  } else {
-                    navigate(item.id);
-                  }
-                }}
+                onClick={() => navigate(item.id)}
                 className={`min-w-0 flex flex-col items-center justify-center gap-0.5 py-1 text-[10px] font-medium transition-colors ${
                   active ? 'text-blue-600 dark:text-sky-400' : 'text-slate-500 dark:text-slate-400'
                 }`}
@@ -816,7 +914,7 @@ const AppShell: React.FC = () => {
         </nav>
       )}
 
-      <ToastContainer />
+      <ToastContainer onToastAction={handleToastAction} />
     </div>
   );
 };

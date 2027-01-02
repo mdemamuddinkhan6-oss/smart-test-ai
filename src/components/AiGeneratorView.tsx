@@ -5,7 +5,6 @@ import {
   Loader2,
   Play,
   RefreshCw,
-  Save,
   Sparkles,
   Trash2,
 } from 'lucide-react';
@@ -21,7 +20,7 @@ interface AiGeneratorViewProps {
 }
 
 export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({ onNavigate }) => {
-  const { store, aiStatus, refreshAiStatus, startSession, addQuestionsBulk, pushToast } = useStore();
+  const { store, aiStatus, refreshAiStatus, startSession, pushToast } = useStore();
   const fileRef = useRef<HTMLInputElement | null>(null);
 
   const [subjectId, setSubjectId] = useState<string>(store.subjects[0]?.id ?? 'general');
@@ -135,28 +134,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({ onNavigate }) 
         store.questions
       )
     );
-  };
-
-  const handleSaveAll = () => {
-    const valid = generated.filter((q) => q.text.trim() && q.options.every((o) => o.trim()));
-    if (valid.length === 0) {
-      pushToast('warning', 'No complete questions to save.');
-      return;
-    }
-    const saved = addQuestionsBulk(
-      valid.map((q) => ({
-        subjectId,
-        chapter: chapter.trim() || 'AI Generated',
-        text: q.text.trim(),
-        options: q.options.map((o) => o.trim()) as [string, string, string, string],
-        correctIndex: q.correctIndex,
-        explanation: q.explanation.trim(),
-        difficulty: q.difficulty,
-        language: q.language,
-        needsVerify: q.needsVerify || q.correctIndex < 0,
-      }))
-    );
-    pushToast('success', `Saved ${saved} AI question${saved === 1 ? '' : 's'} to the question bank.`);
   };
 
   const handleStartTest = () => {
@@ -384,13 +361,6 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({ onNavigate }) 
               </p>
             </div>
             <div className="flex flex-wrap gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={handleSaveAll}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-500 text-white"
-              >
-                <Save className="w-3.5 h-3.5" /> Save to Bank
-              </button>
               <button
                 type="button"
                 onClick={handleStartTest}

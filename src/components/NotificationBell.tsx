@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, BellRing, FileQuestion, Film, Megaphone, PlayCircle, X } from 'lucide-react';
+import { Bell, BellRing, FileQuestion, Film, GraduationCap, Megaphone, PlayCircle, X } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
 import type { AppNotification } from '../types';
 
@@ -65,6 +65,7 @@ export const NotificationBell: React.FC<NotificationBellProps> = ({ onSelectNoti
     if (kind === 'video') return <Film className="w-4 h-4 text-purple-500 shrink-0" />;
     if (kind === 'banner') return <Megaphone className="w-4 h-4 text-amber-500 shrink-0" />;
     if (kind === 'testSet') return <PlayCircle className="w-4 h-4 text-emerald-500 shrink-0" />;
+    if (kind === 'class') return <GraduationCap className="w-4 h-4 text-sky-500 shrink-0" />;
     return <FileQuestion className="w-4 h-4 text-blue-500 shrink-0" />;
   };
 

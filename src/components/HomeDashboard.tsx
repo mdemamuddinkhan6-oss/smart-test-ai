@@ -1,64 +1,45 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import {
   ArrowRight,
-  Atom,
   Award,
   BarChart3,
   BookOpen,
-  Briefcase,
-  Check,
   CheckCircle2,
   Clock,
   FileUp,
   Film,
-  GraduationCap,
-  Landmark,
   Layers,
-  Pencil,
+  Loader2,
   Play,
   Sparkles,
   Target,
   Trash2,
   TrendingUp,
-  X,
 } from 'lucide-react';
 import { Bar, BarChart, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useStore } from '../context/StoreContext';
-import type { AppView, ClassItem, CustomTestSet } from '../types';
-import { CLASS_GRADIENTS, doesItemMatchClass } from '../utils/classHelpers';
-import { createTestSession, formatDuration, formatShortDate, SUBJECT_COLOR_CLASSES } from '../utils/testHelpers';
+import type { AppView, ClassTab } from '../types';
+import { doesItemMatchClass } from '../utils/classHelpers';
+import { formatDuration, formatShortDate, SUBJECT_COLOR_CLASSES } from '../utils/testHelpers';
 import { BannerCarousel } from './BannerCarousel';
+import { ClassDetailView } from './ClassDetailView';
 
 interface HomeDashboardProps {
+  classTab: ClassTab;
+  onTabChange: (tab: ClassTab) => void;
   onNavigate: (view: AppView) => void;
-  onOpenClass: (classId: string) => void;
+  onConfigureTest: (options: { classId?: string; subjectId?: string }) => void;
+  onGenerateVideo: (classId: string) => void;
   onStartQuickSubject: (subjectId: string) => void;
   onViewAttempt: (attemptId: string) => void;
 }
 
-const CLASS_ICONS: Record<string, React.FC<{ className?: string }>> = {
-  book: BookOpen,
-  graduation: GraduationCap,
-  layers: Layers,
-  landmark: Landmark,
-  atom: Atom,
-  briefcase: Briefcase,
-};
-
-function renderClassIcon(cls: ClassItem): React.FC<{ className?: string }> {
-  if (cls.iconKey && CLASS_ICONS[cls.iconKey]) return CLASS_ICONS[cls.iconKey];
-  const lower = cls.name.toLowerCase();
-  if (lower.includes('arts') || lower.includes('humanities')) return Landmark;
-  if (lower.includes('science')) return Atom;
-  if (lower.includes('commerce')) return Briefcase;
-  if (lower.includes('10')) return GraduationCap;
-  if (lower.includes('11')) return Layers;
-  return BookOpen;
-}
-
 export const HomeDashboard: React.FC<HomeDashboardProps> = ({
+  classTab,
+  onTabChange,
   onNavigate,
-  onOpenClass,
+  onConfigureTest,
+  onGenerateVideo,
   onStartQuickSubject,
   onViewAttempt,
 }) => {
@@ -66,29 +47,20 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     store,
     selectedClass,
     selectedClassId,
+    selectClass,
+    syncStatus,
     activeSession,
-    updateProfile,
-    startSession,
     discardSession,
-    pushToast,
   } = useStore();
-  const [editingName, setEditingName] = useState(false);
-  const [nameDraft, setNameDraft] = useState(store.profile.name);
-  const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
 
-  // Scope visible subjects, questions, and test sets strictly to selectedClass when one is active
+  // Scope questions & subjects strictly to the active selectedClass
   const scopedQuestions = useMemo(() => {
-    if (!selectedClass) return store.questions;
+    if (!selectedClass) return [];
     return store.questions.filter((q) => doesItemMatchClass(q, selectedClass));
   }, [store.questions, selectedClass]);
 
-  const scopedTestSets = useMemo(() => {
-    if (!selectedClass) return store.customTestSets;
-    return store.customTestSets.filter((ts) => doesItemMatchClass(ts, selectedClass));
-  }, [store.customTestSets, selectedClass]);
-
   const scopedSubjects = useMemo(() => {
-    if (!selectedClass) return store.subjects;
+    if (!selectedClass) return [];
     const ids = new Set(scopedQuestions.map((q) => q.subjectId));
     return store.subjects.filter((s) => doesItemMatchClass(s, selectedClass) || ids.has(s.id));
   }, [store.subjects, scopedQuestions, selectedClass]);
@@ -140,54 +112,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
     return counts;
   }, [scopedQuestions]);
 
-  const questionCountsByClass = useMemo(() => {
-    const counts = new Map<string, number>();
-    store.classes.forEach((cls) => {
-      const n = store.questions.filter((q) => doesItemMatchClass(q, cls)).length;
-      counts.set(cls.id, n);
-    });
-    return counts;
-  }, [store.classes, store.questions]);
-
-  const saveName = () => {
-    const cleaned = nameDraft.trim();
-    if (!cleaned) {
-      pushToast('warning', 'Please enter a valid student name.');
-      return;
-    }
-    updateProfile({ name: cleaned });
-    setEditingName(false);
-    pushToast('success', 'Student name updated.');
-  };
-
-  const launchCustomSet = (set: CustomTestSet) => {
-    const pool =
-      set.questionIds.length > 0
-        ? store.questions.filter((q) => set.questionIds.includes(q.id))
-        : set.subjectId === 'all'
-          ? scopedQuestions
-          : scopedQuestions.filter((q) => q.subjectId === set.subjectId);
-
-    if (pool.length === 0) {
-      pushToast('warning', 'No matching questions found for this test set.');
-      return;
-    }
-
-    const picked = set.questionIds.length > 0 ? pool : pool.slice(0, Math.min(set.questionCount, pool.length));
-    const session = createTestSession({
-      title: set.name,
-      mode: set.mode,
-      subjectId: set.subjectId,
-      customTestSetId: set.id,
-      questions: picked,
-      timerMinutes: set.timerMinutes,
-      shuffleQuestions: set.shuffleQuestions,
-      shuffleOptions: set.shuffleOptions,
-    });
-    startSession(session);
-    onNavigate('test-engine');
-  };
-
   return (
     <div className="space-y-6 animate-fade-in">
       {/* Resume interrupted test bar */}
@@ -231,183 +155,179 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
         </div>
       )}
 
-      {/* Real Firestore Banner Carousel (hidden automatically when empty) */}
-      <BannerCarousel onOpenClass={onOpenClass} onStartTest={() => onNavigate('start-test')} />
+      {/* Selected Class Banner Carousel */}
+      <BannerCarousel
+        onOpenClass={(cid) => selectClass(cid)}
+        onStartTest={() => onNavigate('start-test')}
+      />
 
-      {/* Welcome & Selected Class Summary Bar */}
-      <section className="glass-card rounded-2xl p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-xs font-semibold text-blue-600 dark:text-sky-400">
-            {selectedClass ? `${selectedClass.name} · ${scopedQuestions.length} Questions` : 'SMART TEST AI'}
+      {/* Full Selected Class Content (Questions | Test | Videos | PDF) — NO Class List on Home */}
+      {selectedClass ? (
+        <ClassDetailView
+          embedded
+          classId={selectedClassId || selectedClass.id}
+          activeTab={classTab}
+          onTabChange={onTabChange}
+          onNavigate={onNavigate}
+          onConfigureTest={onConfigureTest}
+          onGenerateVideo={onGenerateVideo}
+        />
+      ) : syncStatus.state === 'connecting' ? (
+        <section className="glass-card rounded-2xl p-10 text-center space-y-3">
+          <Loader2 className="w-8 h-8 text-blue-500 animate-spin mx-auto" />
+          <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+            Syncing live classes…
           </p>
-          <div className="mt-1 flex flex-wrap items-center gap-2.5">
-            {editingName ? (
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={nameDraft}
-                  onChange={(e) => setNameDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') saveName();
-                    if (e.key === 'Escape') {
-                      setNameDraft(store.profile.name);
-                      setEditingName(false);
-                    }
-                  }}
-                  autoFocus
-                  maxLength={40}
-                  className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-blue-500 text-lg font-display font-bold text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
-                />
-                <button
-                  type="button"
-                  onClick={saveName}
-                  className="p-2 rounded-xl bg-emerald-600 text-white hover:bg-emerald-500 transition-colors"
-                  aria-label="Save name"
-                >
-                  <Check className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNameDraft(store.profile.name);
-                    setEditingName(false);
-                  }}
-                  className="p-2 rounded-xl bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-300 dark:hover:bg-slate-700 transition-colors"
-                  aria-label="Cancel editing name"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
-            ) : (
-              <>
-                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white [text-wrap:balance]">
-                  Welcome, <span className="brand-gradient-text">{store.profile.name}</span>
-                </h1>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNameDraft(store.profile.name);
-                    setEditingName(true);
-                  }}
-                  className="p-1.5 rounded-lg text-slate-400 hover:text-blue-600 dark:hover:text-sky-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-                  title="Edit student name"
-                  aria-label="Edit student name"
-                >
-                  <Pencil className="w-4 h-4" />
-                </button>
-              </>
+        </section>
+      ) : (
+        <section className="glass-card rounded-2xl p-10 text-center space-y-2">
+          <Layers className="w-9 h-9 text-slate-400 mx-auto" />
+          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            No classes added yet
+          </h2>
+          <p className="text-xs sm:text-sm text-slate-500 dark:text-slate-400">
+            Classes added by your teacher will appear here automatically.
+          </p>
+        </section>
+      )}
+
+      {/* Subjects strictly for the Selected Class */}
+      {selectedClass && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+              Subjects — {selectedClass.name}
+            </h2>
+            {scopedSubjects.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigate('start-test')}
+                className="text-xs font-semibold text-blue-600 dark:text-sky-400 hover:underline whitespace-nowrap"
+              >
+                Custom Test
+              </button>
             )}
           </div>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-          {selectedClass && (
-            <button
-              type="button"
-              onClick={() => onOpenClass(selectedClass.id)}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white brand-gradient-bg shadow-md shadow-blue-600/20 transition-all whitespace-nowrap shrink-0"
-            >
-              Open {selectedClass.name}
-              <ArrowRight className="w-4 h-4" />
-            </button>
+          {scopedSubjects.length === 0 ? (
+            <div className="glass-card rounded-2xl p-6 text-center space-y-2">
+              <BookOpen className="w-7 h-7 text-slate-400 mx-auto" />
+              <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                No subjects added for {selectedClass.name} yet
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
+              {scopedSubjects.map((sub) => {
+                const count = questionCountsBySubject.get(sub.id) ?? 0;
+                const palette = SUBJECT_COLOR_CLASSES[sub.color] ?? SUBJECT_COLOR_CLASSES.blue;
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    disabled={count === 0}
+                    onClick={() => onStartQuickSubject(sub.id)}
+                    className="text-left glass-card rounded-2xl p-4 hover:border-blue-400/70 dark:hover:border-blue-500/40 transition-all disabled:opacity-50 disabled:cursor-not-allowed group"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${palette.bg} ${palette.text}`}>
+                        <BookOpen className="w-4 h-4" />
+                      </div>
+                      <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
+                        {count} Qs
+                      </span>
+                    </div>
+                    <h3 className="mt-3 font-semibold text-sm text-slate-900 dark:text-white truncate">
+                      {sub.name}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
+                      {sub.chapters.length} chapter{sub.chapters.length === 1 ? '' : 's'}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
           )}
-          <button
-            type="button"
-            onClick={() => onNavigate('start-test')}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 bg-slate-100 dark:bg-slate-800/80 hover:bg-slate-200 dark:hover:bg-slate-700/80 border border-slate-200 dark:border-slate-700 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Play className="w-4 h-4 text-blue-500" />
-            Start Test
-          </button>
-        </div>
-      </section>
+        </section>
+      )}
 
-      {/* Firestore Classes (ONLY real owner classes) */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg sm:text-xl font-bold text-slate-900 dark:text-white">
-            Classes
-          </h2>
-          <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
-            {store.classes.length}
-          </span>
-        </div>
-
-        {store.classes.length === 0 ? (
-          <div className="glass-card rounded-2xl p-8 text-center space-y-2">
-            <Layers className="w-8 h-8 text-slate-400 mx-auto" />
-            <p className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-              No classes available yet
-            </p>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Classes added by your teacher will appear here automatically.
+      {/* Primary Tool Shortcuts */}
+      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+        <button
+          type="button"
+          onClick={() => onNavigate('start-test')}
+          className="text-left glass-card rounded-2xl p-4 hover:border-blue-400 dark:hover:border-blue-500/50 transition-all group flex items-center gap-3"
+        >
+          <div className="w-10 h-10 rounded-xl bg-blue-500/12 text-blue-600 dark:text-sky-400 flex items-center justify-center shrink-0">
+            <Target className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+              Start Test
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              Practice & Exam
             </p>
           </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5 sm:gap-4">
-            {store.classes.map((cls) => {
-              const count = questionCountsByClass.get(cls.id) ?? 0;
-              const grad = CLASS_GRADIENTS[cls.color ?? 'blue'] ?? CLASS_GRADIENTS.blue;
-              const ClassIcon = renderClassIcon(cls);
-              const hasThumb = Boolean(cls.thumbnailUrl) && !failedThumbs[cls.id];
-              const isSelected = cls.id === selectedClassId;
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-500 shrink-0 hidden sm:block" />
+        </button>
 
-              return (
-                <button
-                  key={cls.id}
-                  type="button"
-                  onClick={() => onOpenClass(cls.id)}
-                  className={`group relative h-36 sm:h-40 rounded-2xl overflow-hidden text-left border-2 transition-all duration-200 hover:-translate-y-0.5 focus:outline-none ${
-                    isSelected
-                      ? 'border-sky-400 shadow-lg shadow-blue-600/25'
-                      : 'border-slate-200/80 dark:border-slate-700/70 hover:border-sky-400/70 shadow-sm'
-                  }`}
-                >
-                  <div className={`absolute inset-0 bg-gradient-to-br ${grad}`} />
-                  {hasThumb ? (
-                    <img
-                      src={cls.thumbnailUrl}
-                      alt={cls.name}
-                      referrerPolicy="no-referrer"
-                      onError={() => setFailedThumbs((prev) => ({ ...prev, [cls.id]: true }))}
-                      className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                  ) : (
-                    <div className="absolute -right-3 -top-3 w-24 h-24 rounded-full bg-white/10 flex items-center justify-center group-hover:scale-110 transition-transform duration-300">
-                      <ClassIcon className="w-11 h-11 text-white/25" />
-                    </div>
-                  )}
-
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/92 via-slate-950/45 to-slate-950/15" />
-
-                  <div className="relative z-10 h-full p-4 flex flex-col justify-between">
-                    <div className="flex items-center justify-between">
-                      <div className="w-9 h-9 rounded-xl bg-white/15 backdrop-blur-sm border border-white/15 flex items-center justify-center text-white">
-                        <ClassIcon className="w-4 h-4" />
-                      </div>
-                      {isSelected ? (
-                        <CheckCircle2 className="w-4 h-4 text-sky-300 shrink-0" />
-                      ) : (
-                        <ArrowRight className="w-4 h-4 text-white/70 group-hover:text-white group-hover:translate-x-0.5 transition-all" />
-                      )}
-                    </div>
-
-                    <div>
-                      <h3 className="text-sm sm:text-base font-bold text-white leading-tight truncate">
-                        {cls.name}
-                      </h3>
-                      <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-slate-200/90">
-                        <span className="font-mono-num font-semibold text-sky-300">
-                          {count} Qs
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
+        <button
+          type="button"
+          onClick={() => onNavigate('video-generator')}
+          className="text-left glass-card rounded-2xl p-4 hover:border-indigo-400 dark:hover:border-indigo-500/50 transition-all group flex items-center gap-3"
+        >
+          <div className="w-10 h-10 rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <Film className="w-5 h-5" />
           </div>
-        )}
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+              Video Generator
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              720p MCQ Video
+            </p>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-500 shrink-0 hidden sm:block" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('upload-paper')}
+          className="text-left glass-card rounded-2xl p-4 hover:border-cyan-400 dark:hover:border-cyan-500/50 transition-all group flex items-center gap-3"
+        >
+          <div className="w-10 h-10 rounded-xl bg-cyan-500/12 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
+            <FileUp className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+              Upload Paper
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              PDF & OCR
+            </p>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-cyan-500 shrink-0 hidden sm:block" />
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('ai-generator')}
+          className="text-left glass-card rounded-2xl p-4 hover:border-purple-400 dark:hover:border-purple-500/50 transition-all group flex items-center gap-3"
+        >
+          <div className="w-10 h-10 rounded-xl bg-purple-500/12 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
+            <Sparkles className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+              AI Generator
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              Hindi & English
+            </p>
+          </div>
+          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-purple-500 shrink-0 hidden sm:block" />
+        </button>
       </section>
 
       {/* 4 KPI Metrics */}
@@ -451,191 +371,6 @@ export const HomeDashboard: React.FC<HomeDashboardProps> = ({
             {stats.totalTests === 0 ? '0%' : `${stats.bestPct.toFixed(1)}%`}
           </div>
         </div>
-      </section>
-
-      {/* Primary Action Tiles */}
-      <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <button
-          type="button"
-          onClick={() => onNavigate('start-test')}
-          className="text-left glass-card rounded-2xl p-4 hover:border-blue-400 dark:hover:border-blue-500/50 transition-all group flex items-center gap-3.5"
-        >
-          <div className="w-10 h-10 rounded-xl bg-blue-500/12 text-blue-600 dark:text-sky-400 flex items-center justify-center shrink-0">
-            <Target className="w-5 h-5" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-              Start Test
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              Practice & Exam
-            </p>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-500 shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('video-generator')}
-          className="text-left glass-card rounded-2xl p-4 hover:border-indigo-400 dark:hover:border-indigo-500/50 transition-all group flex items-center gap-3.5"
-        >
-          <div className="w-10 h-10 rounded-xl bg-indigo-500/12 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
-            <Film className="w-5 h-5" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-              Video Generator
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              720p MCQ Video
-            </p>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-indigo-500 shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('upload-paper')}
-          className="text-left glass-card rounded-2xl p-4 hover:border-cyan-400 dark:hover:border-cyan-500/50 transition-all group flex items-center gap-3.5"
-        >
-          <div className="w-10 h-10 rounded-xl bg-cyan-500/12 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0">
-            <FileUp className="w-5 h-5" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-              Upload Paper
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              PDF & OCR
-            </p>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-cyan-500 shrink-0" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onNavigate('ai-generator')}
-          className="text-left glass-card rounded-2xl p-4 hover:border-purple-400 dark:hover:border-purple-500/50 transition-all group flex items-center gap-3.5"
-        >
-          <div className="w-10 h-10 rounded-xl bg-purple-500/12 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0">
-            <Sparkles className="w-5 h-5" />
-          </div>
-          <div className="flex-1 min-w-0">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-              AI Generator
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-              Hindi & English
-            </p>
-          </div>
-          <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-purple-500 shrink-0" />
-        </button>
-      </section>
-
-      {/* Assigned Test Sets (scoped to selected class, newest first) */}
-      {scopedTestSets.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-              Test Sets{selectedClass ? ` — ${selectedClass.name}` : ''}
-            </h2>
-            <span className="text-xs text-slate-500 dark:text-slate-400 font-mono-num">
-              {scopedTestSets.length}
-            </span>
-          </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {scopedTestSets.map((set) => {
-              const subName =
-                set.subjectId === 'all'
-                  ? 'Mixed Subjects'
-                  : store.subjects.find((s) => s.id === set.subjectId)?.name ?? 'General';
-              const qCount = set.questionIds.length > 0 ? set.questionIds.length : set.questionCount;
-              return (
-                <div key={set.id} className="glass-card rounded-2xl p-5 flex flex-col justify-between gap-4">
-                  <div>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      {subName} · {set.mode === 'exam' ? `Exam (${set.timerMinutes}m)` : 'Practice'}
-                    </p>
-                    <h3 className="mt-1.5 text-base font-semibold text-slate-900 dark:text-white">
-                      {set.name}
-                    </h3>
-                  </div>
-                  <div className="flex items-center justify-between pt-3 border-t border-slate-200/70 dark:border-slate-800">
-                    <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
-                      {qCount} Qs
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => launchCustomSet(set)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-white brand-gradient-bg transition-colors whitespace-nowrap"
-                    >
-                      <Play className="w-3.5 h-3.5" />
-                      Launch
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* Subjects for Selected Class (newest first) */}
-      <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-            Subjects{selectedClass ? ` — ${selectedClass.name}` : ''}
-          </h2>
-          {scopedSubjects.length > 0 && (
-            <button
-              type="button"
-              onClick={() => onNavigate('start-test')}
-              className="text-xs font-semibold text-blue-600 dark:text-sky-400 hover:underline whitespace-nowrap"
-            >
-              Custom Test
-            </button>
-          )}
-        </div>
-
-        {scopedSubjects.length === 0 ? (
-          <div className="glass-card rounded-2xl p-6 text-center space-y-2">
-            <BookOpen className="w-7 h-7 text-slate-400 mx-auto" />
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
-              No subjects added{selectedClass ? ` for ${selectedClass.name}` : ''} yet
-            </p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3.5">
-            {scopedSubjects.map((sub) => {
-              const count = questionCountsBySubject.get(sub.id) ?? 0;
-              const palette = SUBJECT_COLOR_CLASSES[sub.color] ?? SUBJECT_COLOR_CLASSES.blue;
-              return (
-                <button
-                  key={sub.id}
-                  type="button"
-                  disabled={count === 0}
-                  onClick={() => onStartQuickSubject(sub.id)}
-                  className="text-left glass-card rounded-2xl p-4 hover:border-blue-400/70 dark:hover:border-blue-500/40 transition-all disabled:opacity-50 disabled:cursor-not-allowed group"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${palette.bg} ${palette.text}`}>
-                      <BookOpen className="w-4 h-4" />
-                    </div>
-                    <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
-                      {count} Qs
-                    </span>
-                  </div>
-                  <h3 className="mt-3 font-semibold text-sm text-slate-900 dark:text-white truncate">
-                    {sub.name}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {sub.chapters.length} chapter{sub.chapters.length === 1 ? '' : 's'}
-                  </p>
-                </button>
-              );
-            })}
-          </div>
-        )}
       </section>
 
       {/* Bottom 2-col: Subject Performance + Recent Test History */}

@@ -22,7 +22,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { useStore } from '../context/StoreContext';
+import { APP_VERSION, useStore } from '../context/StoreContext';
 import type { Language, TestMode } from '../types';
 import { formatDuration, formatShortDate } from '../utils/testHelpers';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -479,7 +479,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onViewAttempt }) => {
           </p>
         </div>
         <div className="text-xs font-semibold text-blue-600 dark:text-sky-400">
-          Developer: EZAAN
+          Developer: EZAAN • {APP_VERSION}
         </div>
       </div>
 

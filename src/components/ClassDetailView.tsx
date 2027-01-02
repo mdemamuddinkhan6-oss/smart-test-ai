@@ -42,6 +42,7 @@ interface ClassDetailViewProps {
   onNavigate: (view: AppView) => void;
   onConfigureTest: (options: { classId?: string; subjectId?: string }) => void;
   onGenerateVideo: (classId: string) => void;
+  embedded?: boolean;
 }
 
 interface UnifiedClassVideo {
@@ -119,8 +120,9 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
   onNavigate,
   onConfigureTest,
   onGenerateVideo,
+  embedded = false,
 }) => {
-  const { store, chapterTimestamps, startSession, updateSettings, pushToast } = useStore();
+  const { store, remoteChapters, chapterTimestamps, startSession, updateSettings, pushToast } = useStore();
 
   const [internalTab, setInternalTab] = useState<ClassTab>('questions');
   const activeTab = controlledTab ?? internalTab;
@@ -290,9 +292,39 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
       return b.questions.length - a.questions.length;
     });
 
-    const buckets: ChapterBucket[] = [];
+    const bucketsMap = new Map<string, ChapterBucket>();
+
+    // 1. Seed chapter buckets directly from Firestore chapters scoped to selectedClass
+    if (selectedClass) {
+      remoteChapters
+        .filter((ch) => doesItemMatchClass(ch, selectedClass))
+        .forEach((ch) => {
+          const matchedSub =
+            store.subjects.find(
+              (s) =>
+                (ch.subjectId && s.id.toLowerCase() === ch.subjectId.toLowerCase()) ||
+                (ch.subject && s.name.toLowerCase() === ch.subject.toLowerCase())
+            ) ?? null;
+          const subId = matchedSub?.id ?? ch.subjectId ?? 'general';
+          const subName = matchedSub?.name ?? ch.subject ?? 'General';
+          const subColor = matchedSub?.color ?? 'indigo';
+          const key = `${subId}::${ch.name}`;
+          if (!bucketsMap.has(key)) {
+            bucketsMap.set(key, {
+              key,
+              subjectId: subId,
+              subjectName: subName,
+              subjectColor: subColor,
+              chapterName: ch.name,
+              questions: [],
+              latestAt: ch.createdAt ?? 0,
+            });
+          }
+        });
+    }
+
+    // 2. Populate chapter buckets from sorted subjects & class questions
     sortedSubjects.forEach(({ subject, chapters }) => {
-      // Include subject chapters that might have 0 questions yet too
       subject.chapters.forEach((chName) => {
         if (!chapters.has(chName)) {
           chapters.set(chName, []);
@@ -303,22 +335,25 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
         const sortedQs = [...qs].sort((a, b) => b.createdAt - a.createdAt);
         const maxQTime = sortedQs.reduce((m, q) => Math.max(m, q.createdAt), 0);
         const chapTime = chapterTimestamps[`${subject.id}::${chapterName.toLowerCase()}`] ?? 0;
-        buckets.push({
-          key: `${subject.id}::${chapterName}`,
+        const key = `${subject.id}::${chapterName}`;
+        const existing = bucketsMap.get(key);
+        const latestAt = Math.max(maxQTime, chapTime, existing?.latestAt ?? 0);
+        bucketsMap.set(key, {
+          key,
           subjectId: subject.id,
           subjectName: subject.name,
           subjectColor: subject.color,
           chapterName,
           questions: sortedQs,
-          latestAt: Math.max(maxQTime, chapTime),
+          latestAt,
         });
       });
     });
 
-    buckets.sort((a, b) => b.latestAt - a.latestAt);
+    const buckets = Array.from(bucketsMap.values()).sort((a, b) => b.latestAt - a.latestAt);
 
     return { subjectGroups: sortedSubjects, chapterBuckets: buckets };
-  }, [store.subjects, classQuestions, selectedClass, chapterTimestamps]);
+  }, [store.subjects, remoteChapters, classQuestions, selectedClass, chapterTimestamps]);
 
   const activeChapterBucket = useMemo(
     () => (openChapterKey ? chapterBuckets.find((b) => b.key === openChapterKey) ?? null : null),
@@ -508,24 +543,26 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
 
   return (
     <div className="space-y-5 animate-fade-in">
-      {/* Top Back link */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={() => onNavigate('dashboard')}
-          className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-blue-400 transition-colors"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          Home
-        </button>
+      {/* Top Back link (only in standalone view, hidden when embedded in Home) */}
+      {!embedded && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('dashboard')}
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-blue-400 transition-colors"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            Home
+          </button>
 
-        <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
-          {classQuestions.length} Qs · {chapterBuckets.length} Chapters · {classVideos.length} Videos
-        </span>
-      </div>
+          <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
+            {classQuestions.length} Qs · {chapterBuckets.length} Chapters · {classVideos.length} Videos
+          </span>
+        </div>
+      )}
 
-      {/* Class-Scoped Banners ONLY */}
-      {classBanners.length > 0 && (
+      {/* Class-Scoped Banners ONLY (HomeDashboard renders BannerCarousel directly when embedded) */}
+      {!embedded && classBanners.length > 0 && (
         <section className="grid grid-cols-1 gap-3">
           {classBanners.map((banner) => {
             const safeLink = getSafeHttpUrl(banner.linkUrl);
@@ -972,33 +1009,65 @@ export const ClassDetailView: React.FC<ClassDetailViewProps> = ({
           {classTestSets.length > 0 && (
             <div className="space-y-3">
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                Assigned Test Sets ({classTestSets.length})
+                Test Sets ({classTestSets.length})
               </h3>
               <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                 {classTestSets.map((set) => {
                   const qCount = set.questionIds.length > 0 ? set.questionIds.length : set.questionCount;
+                  const safeThumb = getSafeHttpUrl(set.thumbnailUrl);
+                  const subName =
+                    set.subject ||
+                    (set.subjectId && set.subjectId !== 'all'
+                      ? store.subjects.find((s) => s.id === set.subjectId)?.name
+                      : undefined);
+                  const metaLine = [set.className || selectedClass.name, subName, set.chapter]
+                    .filter(Boolean)
+                    .join(' · ');
+
                   return (
-                    <div key={set.id} className="glass-card rounded-2xl p-5 flex flex-col justify-between gap-4">
-                      <div>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          {set.mode === 'exam' ? `Exam · ${set.timerMinutes} min` : 'Practice Mode'}
-                        </p>
-                        <h4 className="mt-1 text-base font-semibold text-slate-900 dark:text-white">
-                          {set.name}
-                        </h4>
+                    <div key={set.id} className="glass-card rounded-2xl overflow-hidden flex flex-col justify-between">
+                      <div className="relative h-32 w-full bg-gradient-to-br from-[#0b132b] via-[#132257] to-[#3b1578] overflow-hidden">
+                        {safeThumb && (
+                          <img
+                            src={safeThumb}
+                            alt={set.name}
+                            referrerPolicy="no-referrer"
+                            className="absolute inset-0 w-full h-full object-cover"
+                          />
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/35 to-transparent" />
+                        <div className="relative z-10 h-full p-4 flex flex-col justify-between">
+                          <span className="self-start text-[11px] font-semibold text-sky-300 bg-slate-950/65 px-2.5 py-1 rounded-lg border border-white/10">
+                            {set.mode === 'exam' ? `Exam · ${set.timerMinutes}m` : 'Practice'}
+                          </span>
+                          <p className="text-[11px] font-medium text-slate-200/95 truncate">{metaLine}</p>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between pt-3 border-t border-slate-200/70 dark:border-slate-800">
-                        <span className="text-xs font-mono-num text-slate-500 dark:text-slate-400">
-                          {qCount} Qs
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => launchTestSet(set)}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-white brand-gradient-bg whitespace-nowrap"
-                        >
-                          <Play className="w-3.5 h-3.5" />
-                          Launch
-                        </button>
+
+                      <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                        <div>
+                          <h4 className="text-base font-bold text-slate-900 dark:text-white leading-snug line-clamp-2">
+                            {set.name}
+                          </h4>
+                          {set.description && (
+                            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 line-clamp-2">
+                              {set.description}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between pt-3 border-t border-slate-200/70 dark:border-slate-800">
+                          <span className="text-xs font-mono-num font-semibold text-slate-600 dark:text-slate-300">
+                            {qCount} Qs
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => launchTestSet(set)}
+                            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold text-white brand-gradient-bg shadow-sm whitespace-nowrap"
+                          >
+                            <Play className="w-3.5 h-3.5" />
+                            Start
+                          </button>
+                        </div>
                       </div>
                     </div>
                   );
