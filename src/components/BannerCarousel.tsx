@@ -1,9 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, ExternalLink, Sparkles } from 'lucide-react';
-import defaultBannerImg from '../assets/images/smart_test_hero_banner_1798822264796.jpg';
 import { useStore } from '../context/StoreContext';
-import { normalizeClassKey } from '../data/seedClasses';
 import type { BannerItem } from '../types';
+import { doesItemMatchClass, normalizeClassKey } from '../utils/classHelpers';
 
 interface BannerCarouselProps {
   onOpenClass: (classId: string) => void;
@@ -24,28 +23,20 @@ function getSafeExternalUrl(raw?: string): string | null {
 }
 
 export const BannerCarousel: React.FC<BannerCarouselProps> = ({ onOpenClass, onStartTest }) => {
-  const { store } = useStore();
+  const { store, selectedClass } = useStore();
   const [activeIndex, setActiveIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const touchStartX = useRef<number | null>(null);
 
-  const slides: Array<BannerItem & { isDefault?: boolean }> = useMemo(() => {
-    if (store.banners.length > 0) {
-      return store.banners;
-    }
-    return [
-      {
-        id: 'default-smart-test-banner',
-        title: 'SMART TEST AI',
-        subtitle: 'Learn • Practice • Test • Improve',
-        imageUrl: defaultBannerImg,
-        order: 0,
-        visible: true,
-        isDefault: true,
-      },
-    ];
-  }, [store.banners]);
+  // Show only real Firestore banners scoped to the selected class (plus global banners without a class tag)
+  const slides: BannerItem[] = useMemo(() => {
+    if (!selectedClass) return store.banners;
+    const matched = store.banners.filter(
+      (b) => (!b.className && !b.classId) || doesItemMatchClass(b, selectedClass)
+    );
+    return matched;
+  }, [store.banners, selectedClass]);
 
   const safeIndex = activeIndex >= slides.length ? 0 : activeIndex;
 
@@ -92,6 +83,10 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({ onOpenClass, onS
     return null;
   };
 
+  if (slides.length === 0) {
+    return null;
+  }
+
   return (
     <section
       className="relative rounded-2xl overflow-hidden border border-slate-200/80 dark:border-blue-500/25 shadow-lg shadow-slate-950/10 dark:shadow-blue-950/35"
@@ -112,7 +107,6 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({ onOpenClass, onS
 
           const innerContent = (
             <div className="relative w-full h-44 sm:h-52 lg:h-56 flex items-end">
-              {/* Background image or gradient fallback */}
               <div className="absolute inset-0 bg-gradient-to-br from-[#070f26] via-[#132257] to-[#3b1578]" />
               {hasImage && (
                 <img
@@ -123,16 +117,14 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({ onOpenClass, onS
                   className="absolute inset-0 w-full h-full object-cover"
                 />
               )}
-              {/* High-contrast directional gradient scrim */}
               <div className="absolute inset-0 bg-gradient-to-r from-[#04091a]/92 via-[#071029]/72 to-transparent" />
               <div className="absolute inset-0 bg-gradient-to-t from-[#04091a]/85 via-transparent to-transparent" />
 
-              {/* Overlay Content */}
               <div className="relative z-10 w-full p-5 sm:p-7 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                 <div className="max-w-xl space-y-1.5">
                   <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-sky-300">
                     <Sparkles className="w-3.5 h-3.5" />
-                    <span>{banner.className ? banner.className : 'Featured'}</span>
+                    <span>{banner.className ? banner.className : 'Update'}</span>
                   </div>
                   <h2 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight text-white">
                     {banner.title}
@@ -147,7 +139,7 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({ onOpenClass, onS
                 <span className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold text-white bg-blue-600/90 hover:bg-blue-500 backdrop-blur-sm border border-white/15 self-start sm:self-end shrink-0 transition-colors">
                   {classTargetId ? (
                     <>
-                      Explore Class
+                      Open Class
                       <ArrowRight className="w-4 h-4" />
                     </>
                   ) : safeLink ? (
@@ -157,7 +149,7 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({ onOpenClass, onS
                     </>
                   ) : (
                     <>
-                      Start Practice
+                      Start Test
                       <ArrowRight className="w-4 h-4" />
                     </>
                   )}
@@ -196,7 +188,6 @@ export const BannerCarousel: React.FC<BannerCarouselProps> = ({ onOpenClass, onS
         })}
       </div>
 
-      {/* Carousel Controls */}
       {slides.length > 1 && (
         <>
           <button

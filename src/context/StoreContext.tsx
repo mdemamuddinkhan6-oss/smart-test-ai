@@ -1,10 +1,9 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { collection, getDocs, limit, onSnapshot, query } from 'firebase/firestore';
-import { normalizeClassKey, STARTER_CLASSES } from '../data/seedClasses';
-import { buildStarterQuestions, STARTER_SUBJECTS } from '../data/seedQuestions';
 import { db, handleFirestoreError, OperationType, testFirestoreConnection } from '../firebase';
 import type {
   ActiveTestSession,
+  AppNotification,
   AppSettings,
   BannerItem,
   ClassItem,
@@ -21,13 +20,41 @@ import type {
   TestMode,
   VideoItem,
 } from '../types';
+import { doesItemMatchClass, normalizeClassKey, pickDefaultClassId } from '../utils/classHelpers';
 import { uid } from '../utils/crypto';
 import { detectLanguage, normalizeDifficulty, normalizeQuestionKey } from '../utils/questionParser';
 import { scoreSession } from '../utils/testHelpers';
 
-const STUDENT_STORE_KEY = 'smart_test_ai_student_v1';
+const SCHEMA_VERSION = '3';
+const SCHEMA_VERSION_KEY = 'smart_test_ai_schema_version';
+const STUDENT_STORE_KEY = 'smart_test_ai_student_v3';
+const PREVIOUS_STUDENT_KEY = 'smart_test_ai_student_v1';
 const LEGACY_STORE_KEY = 'smart_test_ai_store_v1';
 const SESSION_KEY = 'smart_test_ai_active_session_v1';
+const SELECTED_CLASS_KEY = 'smart_test_ai_selected_class_v1';
+const NOTIF_STATE_KEY = 'smart_test_ai_notif_state_v1';
+
+const STALE_SEED_KEYS = [
+  LEGACY_STORE_KEY,
+  PREVIOUS_STUDENT_KEY,
+  'smart_test_ai_student_v2',
+  'smart_test_ai_seed_v1',
+  'smart_test_ai_classes_v1',
+  'smart_test_ai_questions_v1',
+  'smart_test_ai_subjects_v1',
+  'smart_test_ai_question_bank_v1',
+];
+
+const LEGACY_DEMO_CLASS_SLUGS = new Set([
+  'class-9',
+  'class-10',
+  'class-11',
+  'class-12-arts',
+  'class-12-science',
+  'class-12-commerce',
+]);
+
+export type BrowserNotifPermission = NotificationPermission | 'unsupported';
 
 export interface AiStatus {
   checked: boolean;
@@ -51,19 +78,25 @@ interface RawChapterDoc {
   className?: string;
   classId?: string;
   name: string;
+  createdAt: number;
+}
+
+interface NotificationSeenState {
+  lastSeenAt: number;
+  seenIds: string[];
 }
 
 function createDefaultLocalData(): StudentLocalData {
   return {
-    version: 1,
+    version: 3,
     customSubjects: [],
     customQuestions: [],
     attempts: [],
     mistakes: [],
     profile: {
       name: 'Student',
-      targetExam: 'General Competitive Exam',
-      preferredLanguage: 'English',
+      targetExam: 'Board & Competitive Exam',
+      preferredLanguage: 'Hindi',
     },
     settings: {
       theme: 'dark',
@@ -78,39 +111,92 @@ function createDefaultLocalData(): StudentLocalData {
   };
 }
 
+function runSchemaMigrationIfNeeded(): void {
+  try {
+    if (localStorage.getItem(SCHEMA_VERSION_KEY) === SCHEMA_VERSION) return;
+
+    // Preserve ONLY student profile, settings, attempts, and mistakes from v1/legacy storage.
+    // NEVER carry over old starter/seed questions, subjects, or classes.
+    const fallback = createDefaultLocalData();
+    let migrated: StudentLocalData | null = null;
+
+    const prevRaw = localStorage.getItem(PREVIOUS_STUDENT_KEY);
+    if (prevRaw) {
+      try {
+        const parsed = JSON.parse(prevRaw) as Partial<StudentLocalData>;
+        migrated = {
+          ...fallback,
+          attempts: Array.isArray(parsed.attempts) ? parsed.attempts : [],
+          mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : [],
+          profile: { ...fallback.profile, ...(parsed.profile ?? {}) },
+          settings: { ...fallback.settings, ...(parsed.settings ?? {}) },
+        };
+      } catch {
+        migrated = null;
+      }
+    }
+
+    if (!migrated) {
+      const legacyRaw = localStorage.getItem(LEGACY_STORE_KEY);
+      if (legacyRaw) {
+        try {
+          const legacy = JSON.parse(legacyRaw) as Record<string, unknown>;
+          migrated = {
+            ...fallback,
+            attempts: Array.isArray(legacy.attempts) ? (legacy.attempts as TestAttempt[]) : [],
+            mistakes: Array.isArray(legacy.mistakes) ? (legacy.mistakes as MistakeRecord[]) : [],
+            profile: { ...fallback.profile, ...((legacy.profile as Partial<StudentProfile>) ?? {}) },
+            settings: { ...fallback.settings, ...((legacy.settings as Partial<AppSettings>) ?? {}) },
+          };
+        } catch {
+          migrated = null;
+        }
+      }
+    }
+
+    // Clear all legacy seed/bank storage keys and any stale interrupted session
+    STALE_SEED_KEYS.forEach((key) => {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // ignore
+      }
+    });
+    localStorage.removeItem(SESSION_KEY);
+
+    const savedCls = localStorage.getItem(SELECTED_CLASS_KEY);
+    if (savedCls && LEGACY_DEMO_CLASS_SLUGS.has(savedCls.trim().toLowerCase())) {
+      localStorage.removeItem(SELECTED_CLASS_KEY);
+    }
+
+    if (migrated) {
+      localStorage.setItem(STUDENT_STORE_KEY, JSON.stringify(migrated));
+    }
+    localStorage.setItem(SCHEMA_VERSION_KEY, SCHEMA_VERSION);
+  } catch {
+    // ignore storage errors in restricted environments
+  }
+}
+
 function loadInitialLocalData(): StudentLocalData {
+  runSchemaMigrationIfNeeded();
   const fallback = createDefaultLocalData();
   try {
     const raw = localStorage.getItem(STUDENT_STORE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<StudentLocalData>;
       return {
-        version: 1,
-        customSubjects: Array.isArray(parsed.customSubjects) ? parsed.customSubjects : [],
-        customQuestions: Array.isArray(parsed.customQuestions) ? parsed.customQuestions : [],
+        version: 3,
+        customSubjects: Array.isArray(parsed.customSubjects)
+          ? parsed.customSubjects.filter((s) => !s.isStarter && !s.id?.startsWith('seed-'))
+          : [],
+        customQuestions: Array.isArray(parsed.customQuestions)
+          ? parsed.customQuestions.filter((q) => !q.isStarter && !q.id?.startsWith('seed-'))
+          : [],
         attempts: Array.isArray(parsed.attempts) ? parsed.attempts : [],
         mistakes: Array.isArray(parsed.mistakes) ? parsed.mistakes : [],
         profile: { ...fallback.profile, ...(parsed.profile ?? {}) },
         settings: { ...fallback.settings, ...(parsed.settings ?? {}) },
-      };
-    }
-
-    // One-time migration of student data if legacy store exists
-    const legacyRaw = localStorage.getItem(LEGACY_STORE_KEY);
-    if (legacyRaw) {
-      const legacy = JSON.parse(legacyRaw) as Record<string, unknown>;
-      return {
-        version: 1,
-        customSubjects: Array.isArray(legacy.subjects)
-          ? (legacy.subjects as Subject[]).filter((s) => !s.isStarter)
-          : [],
-        customQuestions: Array.isArray(legacy.questions)
-          ? (legacy.questions as Question[]).filter((q) => !q.isStarter)
-          : [],
-        attempts: Array.isArray(legacy.attempts) ? (legacy.attempts as TestAttempt[]) : [],
-        mistakes: Array.isArray(legacy.mistakes) ? (legacy.mistakes as MistakeRecord[]) : [],
-        profile: { ...fallback.profile, ...((legacy.profile as Partial<StudentProfile>) ?? {}) },
-        settings: { ...fallback.settings, ...((legacy.settings as Partial<AppSettings>) ?? {}) },
       };
     }
   } catch {
@@ -120,6 +206,7 @@ function loadInitialLocalData(): StudentLocalData {
 }
 
 function loadInitialSession(): ActiveTestSession | null {
+  runSchemaMigrationIfNeeded();
   try {
     const raw = localStorage.getItem(SESSION_KEY);
     if (!raw) return null;
@@ -131,10 +218,53 @@ function loadInitialSession(): ActiveTestSession | null {
   }
 }
 
-function toTimestamp(val: unknown, fallback: number): number {
+function loadInitialSelectedClassId(): string {
+  runSchemaMigrationIfNeeded();
+  try {
+    const val = localStorage.getItem(SELECTED_CLASS_KEY) || '';
+    if (val && LEGACY_DEMO_CLASS_SLUGS.has(val.trim().toLowerCase())) {
+      localStorage.removeItem(SELECTED_CLASS_KEY);
+      return '';
+    }
+    return val;
+  } catch {
+    return '';
+  }
+}
+
+function loadInitialNotifState(): NotificationSeenState {
+  try {
+    const raw = localStorage.getItem(NOTIF_STATE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<NotificationSeenState>;
+      return {
+        lastSeenAt: typeof parsed.lastSeenAt === 'number' ? parsed.lastSeenAt : 0,
+        seenIds: Array.isArray(parsed.seenIds) ? parsed.seenIds.filter((x): x is string => typeof x === 'string') : [],
+      };
+    }
+  } catch {
+    // ignore
+  }
+  // On brand-new browser visit, treat recent 14 days of Firestore items as unread
+  return {
+    lastSeenAt: Date.now() - 14 * 24 * 60 * 60 * 1000,
+    seenIds: [],
+  };
+}
+
+function toTimestamp(val: unknown, fallback = 0): number {
   if (typeof val === 'number' && Number.isFinite(val)) return val;
-  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
-    return (val as { toMillis: () => number }).toMillis();
+  if (typeof val === 'string' && val.trim()) {
+    const parsed = Date.parse(val);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  if (val && typeof val === 'object') {
+    if ('toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+      return (val as { toMillis: () => number }).toMillis();
+    }
+    if ('seconds' in val && typeof (val as { seconds: number }).seconds === 'number') {
+      return (val as { seconds: number }).seconds * 1000;
+    }
   }
   return fallback;
 }
@@ -149,7 +279,7 @@ function slugifySubject(name: string): string {
   );
 }
 
-const CLASS_COLORS_BY_INDEX = ['blue', 'cyan', 'indigo', 'purple', 'emerald', 'amber', 'rose'] as const;
+const CLASS_COLORS_BY_INDEX = ['purple', 'blue', 'cyan', 'indigo', 'emerald', 'amber', 'rose'] as const;
 
 function parseRemoteClass(docId: string, data: Record<string, unknown>, idx: number): ClassItem | null {
   const name =
@@ -174,6 +304,8 @@ function parseRemoteClass(docId: string, data: Record<string, unknown>, idx: num
   const order =
     typeof data.order === 'number' && Number.isFinite(data.order) ? data.order : 100 + idx;
 
+  const createdAt = toTimestamp(data.createdAt, toTimestamp(data.updatedAt, 0));
+
   return {
     id: typeof data.id === 'string' && data.id.trim() ? data.id.trim() : docId,
     name,
@@ -186,6 +318,7 @@ function parseRemoteClass(docId: string, data: Record<string, unknown>, idx: num
         ? data.color.trim()
         : CLASS_COLORS_BY_INDEX[idx % CLASS_COLORS_BY_INDEX.length],
     iconKey: typeof data.iconKey === 'string' ? data.iconKey.trim() : undefined,
+    createdAt,
     isStarter: false,
   };
 }
@@ -212,14 +345,20 @@ function parseRemoteBanner(docId: string, data: Record<string, unknown>, idx: nu
 
   return {
     id: typeof data.id === 'string' && data.id.trim() ? data.id.trim() : docId,
-    title: title || 'SMART TEST AI',
+    title: title || 'Announcement',
     subtitle: typeof data.subtitle === 'string' ? data.subtitle.trim() : undefined,
     imageUrl: imageUrl || undefined,
     linkUrl: typeof data.linkUrl === 'string' ? data.linkUrl.trim() : undefined,
-    className: typeof data.className === 'string' ? data.className.trim() : undefined,
+    className:
+      typeof data.className === 'string' && data.className.trim()
+        ? data.className.trim()
+        : typeof data.class === 'string' && data.class.trim()
+          ? data.class.trim()
+          : undefined,
     classId: typeof data.classId === 'string' ? data.classId.trim() : undefined,
     order,
     visible: data.visible !== false,
+    createdAt: toTimestamp(data.createdAt, toTimestamp(data.updatedAt, 0)),
   };
 }
 
@@ -230,7 +369,12 @@ function parseRemoteVideo(docId: string, data: Record<string, unknown>, idx: num
       : typeof data.name === 'string'
         ? data.name.trim()
         : '';
-  const videoUrl = typeof data.videoUrl === 'string' ? data.videoUrl.trim() : typeof data.url === 'string' ? data.url.trim() : '';
+  const videoUrl =
+    typeof data.videoUrl === 'string'
+      ? data.videoUrl.trim()
+      : typeof data.url === 'string'
+        ? data.url.trim()
+        : '';
   const youtubeUrl = typeof data.youtubeUrl === 'string' ? data.youtubeUrl.trim() : '';
   if (!title && !videoUrl && !youtubeUrl) return null;
 
@@ -263,11 +407,17 @@ function parseRemoteVideo(docId: string, data: Record<string, unknown>, idx: num
     youtubeUrl: youtubeUrl || undefined,
     order,
     visible: data.visible !== false,
+    createdAt: toTimestamp(data.createdAt, toTimestamp(data.updatedAt, 0)),
   };
 }
 
 function parseRemoteSubject(docId: string, data: Record<string, unknown>): Subject | null {
-  const name = typeof data.name === 'string' ? data.name.trim() : typeof data.title === 'string' ? data.title.trim() : '';
+  const name =
+    typeof data.name === 'string'
+      ? data.name.trim()
+      : typeof data.title === 'string'
+        ? data.title.trim()
+        : '';
   if (!name) return null;
   const chapters = Array.isArray(data.chapters)
     ? data.chapters.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).map((c) => c.trim())
@@ -278,22 +428,44 @@ function parseRemoteSubject(docId: string, data: Record<string, unknown>): Subje
     chapters,
     description: typeof data.description === 'string' ? data.description.trim() : undefined,
     color: typeof data.color === 'string' && data.color.trim() ? data.color.trim() : 'blue',
-    className: typeof data.className === 'string' && data.className.trim() ? data.className.trim() : undefined,
+    className:
+      typeof data.className === 'string' && data.className.trim()
+        ? data.className.trim()
+        : typeof data.class === 'string' && data.class.trim()
+          ? data.class.trim()
+          : undefined,
     classId: typeof data.classId === 'string' && data.classId.trim() ? data.classId.trim() : undefined,
+    createdAt: toTimestamp(data.createdAt, toTimestamp(data.updatedAt, 0)),
     isStarter: false,
   };
 }
 
 function parseRemoteChapter(docId: string, data: Record<string, unknown>): RawChapterDoc | null {
-  const name = typeof data.name === 'string' ? data.name.trim() : typeof data.title === 'string' ? data.title.trim() : '';
+  const name =
+    typeof data.name === 'string'
+      ? data.name.trim()
+      : typeof data.title === 'string'
+        ? data.title.trim()
+        : '';
   if (!name) return null;
   return {
     id: docId,
     subjectId: typeof data.subjectId === 'string' ? data.subjectId.trim() : undefined,
-    subject: typeof data.subject === 'string' ? data.subject.trim() : typeof data.subjectName === 'string' ? data.subjectName.trim() : undefined,
-    className: typeof data.className === 'string' && data.className.trim() ? data.className.trim() : undefined,
+    subject:
+      typeof data.subject === 'string'
+        ? data.subject.trim()
+        : typeof data.subjectName === 'string'
+          ? data.subjectName.trim()
+          : undefined,
+    className:
+      typeof data.className === 'string' && data.className.trim()
+        ? data.className.trim()
+        : typeof data.class === 'string' && data.class.trim()
+          ? data.class.trim()
+          : undefined,
     classId: typeof data.classId === 'string' && data.classId.trim() ? data.classId.trim() : undefined,
     name,
+    createdAt: toTimestamp(data.createdAt, toTimestamp(data.updatedAt, 0)),
   };
 }
 
@@ -342,7 +514,7 @@ function parseRemoteQuestion(
   const rawSubjectId = typeof data.subjectId === 'string' ? data.subjectId.trim() : '';
   const rawSubjectName = typeof data.subject === 'string' ? data.subject.trim() : '';
 
-  let resolvedSubjectId = 'general-knowledge';
+  let resolvedSubjectId = 'general';
   if (rawSubjectId && subjectLookup.has(rawSubjectId.toLowerCase())) {
     resolvedSubjectId = subjectLookup.get(rawSubjectId.toLowerCase())!;
   } else if (rawSubjectName && subjectLookup.has(rawSubjectName.toLowerCase())) {
@@ -365,7 +537,6 @@ function parseRemoteQuestion(
       ? data.classId.trim()
       : fallbackClass?.classId;
 
-  const now = Date.now();
   const language: Language =
     data.language === 'Hindi' || data.language === 'English'
       ? data.language
@@ -374,6 +545,8 @@ function parseRemoteQuestion(
     typeof data.difficulty === 'string' ? data.difficulty : undefined,
     'Medium'
   );
+  const createdAt = toTimestamp(data.createdAt, toTimestamp(data.updatedAt, 0));
+  const updatedAt = toTimestamp(data.updatedAt, createdAt);
 
   return {
     id: typeof data.id === 'string' && data.id.trim() ? data.id.trim() : docId,
@@ -390,8 +563,8 @@ function parseRemoteQuestion(
     language,
     needsVerify: Boolean(data.needsVerify) || correctIndex < 0,
     isStarter: false,
-    createdAt: toTimestamp(data.createdAt, now),
-    updatedAt: toTimestamp(data.updatedAt, now),
+    createdAt,
+    updatedAt,
   };
 }
 
@@ -400,14 +573,22 @@ function parseRemoteTestSet(
   data: Record<string, unknown>,
   subjectLookup: Map<string, string>
 ): CustomTestSet | null {
-  const name = typeof data.name === 'string' ? data.name.trim() : typeof data.title === 'string' ? data.title.trim() : '';
+  const name =
+    typeof data.name === 'string'
+      ? data.name.trim()
+      : typeof data.title === 'string'
+        ? data.title.trim()
+        : '';
   if (!name) return null;
 
-  const rawSub = typeof data.subjectId === 'string' ? data.subjectId.trim() : typeof data.subject === 'string' ? data.subject.trim() : 'all';
+  const rawSub =
+    typeof data.subjectId === 'string'
+      ? data.subjectId.trim()
+      : typeof data.subject === 'string'
+        ? data.subject.trim()
+        : 'all';
   const resolvedSub =
-    rawSub === 'all' || !rawSub
-      ? 'all'
-      : subjectLookup.get(rawSub.toLowerCase()) ?? rawSub;
+    rawSub === 'all' || !rawSub ? 'all' : subjectLookup.get(rawSub.toLowerCase()) ?? rawSub;
 
   const mode: TestMode = data.mode === 'practice' ? 'practice' : 'exam';
   const questionIds = Array.isArray(data.questionIds)
@@ -432,10 +613,13 @@ function parseRemoteTestSet(
         ? Math.round(data.questionCount)
         : questionIds.length || 10,
     mode,
-    timerMinutes: typeof data.timerMinutes === 'number' && data.timerMinutes > 0 ? Math.round(data.timerMinutes) : 15,
+    timerMinutes:
+      typeof data.timerMinutes === 'number' && data.timerMinutes > 0
+        ? Math.round(data.timerMinutes)
+        : 15,
     shuffleQuestions: data.shuffleQuestions !== false,
     shuffleOptions: data.shuffleOptions !== false,
-    createdAt: toTimestamp(data.createdAt, Date.now()),
+    createdAt: toTimestamp(data.createdAt, toTimestamp(data.updatedAt, 0)),
   };
 }
 
@@ -454,6 +638,15 @@ export interface StoreView {
 
 interface StoreContextValue {
   store: StoreView;
+  chapterTimestamps: Record<string, number>;
+  selectedClassId: string;
+  selectedClass: ClassItem | undefined;
+  selectClass: (classId: string) => void;
+  notifications: AppNotification[];
+  unreadNotifCount: number;
+  markNotificationsRead: () => void;
+  browserNotifPermission: BrowserNotifPermission;
+  requestBrowserNotifications: () => Promise<void>;
   activeSession: ActiveTestSession | null;
   aiStatus: AiStatus;
   syncStatus: FirestoreSyncStatus;
@@ -465,22 +658,18 @@ interface StoreContextValue {
   refreshAiStatus: () => Promise<void>;
   refreshQuestionBank: () => Promise<void>;
 
-  // Student Profile & Settings (localStorage only)
   updateProfile: (patch: Partial<StudentProfile>) => void;
   updateSettings: (patch: Partial<AppSettings>) => void;
   toggleTheme: () => void;
 
-  // Student-local Custom Subjects & Questions (localStorage only; never writes to Firestore)
   addSubject: (subject: Omit<Subject, 'id'>) => Subject;
   addQuestionsBulk: (qs: Array<Omit<Question, 'id' | 'createdAt' | 'updatedAt'>>) => number;
 
-  // Active Test Session (localStorage only)
   startSession: (session: ActiveTestSession) => void;
   updateSession: (updater: (prev: ActiveTestSession) => ActiveTestSession) => void;
   discardSession: () => void;
   completeSession: (overrideSession?: ActiveTestSession) => TestAttempt | null;
 
-  // Attempts & Mistakes (localStorage only)
   deleteAttempt: (id: string) => void;
   clearHistory: () => void;
   removeMistake: (questionId: string) => void;
@@ -494,6 +683,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [activeSession, setActiveSession] = useState<ActiveTestSession | null>(loadInitialSession);
   const [lastResult, setLastResult] = useState<TestAttempt | null>(null);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [savedClassId, setSavedClassId] = useState<string>(loadInitialSelectedClassId);
+  const [notifSeenState, setNotifSeenState] = useState<NotificationSeenState>(loadInitialNotifState);
+  const [browserNotifPermission, setBrowserNotifPermission] = useState<BrowserNotifPermission>(() =>
+    typeof window !== 'undefined' && 'Notification' in window ? Notification.permission : 'unsupported'
+  );
 
   // Remote Firestore read-only snapshots
   const [remoteClasses, setRemoteClasses] = useState<ClassItem[]>([]);
@@ -524,7 +718,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     message: 'Checking AI availability...',
   });
 
-  const starterQuestions = useMemo(() => buildStarterQuestions(), []);
+  const initialSnapDoneRef = useRef(false);
+  const prevNotifIdsRef = useRef<Set<string>>(new Set());
 
   // Persist student local data to localStorage
   useEffect(() => {
@@ -548,6 +743,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }
   }, [activeSession]);
 
+  // Persist notification seen state
+  useEffect(() => {
+    try {
+      localStorage.setItem(NOTIF_STATE_KEY, JSON.stringify(notifSeenState));
+    } catch {
+      // ignore
+    }
+  }, [notifSeenState]);
+
   // Sync theme class on <html>
   useEffect(() => {
     const root = document.documentElement;
@@ -564,6 +768,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (e.key === STUDENT_STORE_KEY && e.newValue) {
         try {
           setLocalData(JSON.parse(e.newValue) as StudentLocalData);
+        } catch {
+          // ignore
+        }
+      }
+      if (e.key === SELECTED_CLASS_KEY && typeof e.newValue === 'string') {
+        setSavedClassId(e.newValue);
+      }
+      if (e.key === NOTIF_STATE_KEY && e.newValue) {
+        try {
+          setNotifSeenState(JSON.parse(e.newValue) as NotificationSeenState);
         } catch {
           // ignore
         }
@@ -618,17 +832,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     refreshAiStatus();
   }, [refreshAiStatus]);
 
-  // One-time getDocs refresh (also acts as explicit fallback/sync button)
   const refreshQuestionBank = useCallback(async () => {
     try {
       const [clsSnap, banSnap, vidSnap, subSnap, chapSnap, qSnap, tsSnap] = await Promise.all([
-        getDocs(query(collection(db, 'classes'), limit(50))),
-        getDocs(query(collection(db, 'banners'), limit(30))),
-        getDocs(query(collection(db, 'videos'), limit(150))),
-        getDocs(query(collection(db, 'subjects'), limit(100))),
-        getDocs(query(collection(db, 'chapters'), limit(300))),
-        getDocs(query(collection(db, 'questions'), limit(500))),
-        getDocs(query(collection(db, 'testSets'), limit(100))),
+        getDocs(query(collection(db, 'classes'), limit(100))),
+        getDocs(query(collection(db, 'banners'), limit(50))),
+        getDocs(query(collection(db, 'videos'), limit(200))),
+        getDocs(query(collection(db, 'subjects'), limit(150))),
+        getDocs(query(collection(db, 'chapters'), limit(400))),
+        getDocs(query(collection(db, 'questions'), limit(800))),
+        getDocs(query(collection(db, 'testSets'), limit(150))),
       ]);
 
       setRemoteClasses(
@@ -704,7 +917,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
 
     const unsubClasses = onSnapshot(
-      query(collection(db, 'classes'), limit(50)),
+      query(collection(db, 'classes'), limit(100)),
       (snap) => {
         if (!active) return;
         const parsed = snap.docs
@@ -721,7 +934,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     const unsubBanners = onSnapshot(
-      query(collection(db, 'banners'), limit(30)),
+      query(collection(db, 'banners'), limit(50)),
       (snap) => {
         if (!active) return;
         const parsed = snap.docs
@@ -738,7 +951,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     const unsubVideos = onSnapshot(
-      query(collection(db, 'videos'), limit(150)),
+      query(collection(db, 'videos'), limit(200)),
       (snap) => {
         if (!active) return;
         const parsed = snap.docs
@@ -755,7 +968,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     const unsubSubjects = onSnapshot(
-      query(collection(db, 'subjects'), limit(100)),
+      query(collection(db, 'subjects'), limit(150)),
       (snap) => {
         if (!active) return;
         const parsed = snap.docs
@@ -772,7 +985,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     const unsubChapters = onSnapshot(
-      query(collection(db, 'chapters'), limit(300)),
+      query(collection(db, 'chapters'), limit(400)),
       (snap) => {
         if (!active) return;
         const parsed = snap.docs
@@ -788,7 +1001,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     const unsubQuestions = onSnapshot(
-      query(collection(db, 'questions'), limit(500)),
+      query(collection(db, 'questions'), limit(800)),
       (snap) => {
         if (!active) return;
         const raw = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
@@ -803,7 +1016,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     );
 
     const unsubTestSets = onSnapshot(
-      query(collection(db, 'testSets'), limit(100)),
+      query(collection(db, 'testSets'), limit(150)),
       (snap) => {
         if (!active) return;
         const raw = snap.docs.map((d) => ({ id: d.id, data: d.data() as Record<string, unknown> }));
@@ -829,48 +1042,53 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
   }, [refreshQuestionBank]);
 
-  // Merge Built-in + Local + Firestore Classes, Banners, Subjects, Chapters, Questions, and Test Sets (deduplicated)
+  // ONLY real Firestore owner data + student local additions (zero demo/starter seeds). Everything sorted createdAt DESC.
   const mergedData = useMemo(() => {
-    // 0. Merge Classes: seed classes + Firestore classes deduped by normalized name (Firestore overrides seed metadata)
     const classMap = new Map<string, ClassItem>();
-    STARTER_CLASSES.forEach((cls) => {
-      classMap.set(normalizeClassKey(cls.name), { ...cls });
-    });
     remoteClasses.forEach((cls) => {
       const key = normalizeClassKey(cls.name);
       if (!key) return;
       const existing = classMap.get(key);
-      if (existing) {
-        classMap.set(key, {
-          ...existing,
-          ...cls,
-          id: existing.id,
-          description: cls.description || existing.description,
-          thumbnailUrl: cls.thumbnailUrl || existing.thumbnailUrl,
-          color: cls.color || existing.color,
-          iconKey: cls.iconKey || existing.iconKey,
-          order: Number.isFinite(cls.order) ? cls.order : existing.order,
-          visible: cls.visible,
-        });
-      } else {
+      if (!existing || (cls.createdAt ?? 0) >= (existing.createdAt ?? 0)) {
         classMap.set(key, cls);
       }
     });
     const visibleClasses = Array.from(classMap.values())
       .filter((c) => c.visible !== false)
-      .sort((a, b) => a.order - b.order);
+      .sort((a, b) => {
+        const tDiff = (b.createdAt ?? 0) - (a.createdAt ?? 0);
+        if (tDiff !== 0) return tDiff;
+        return a.order - b.order;
+      });
 
     const visibleBanners = [...remoteBanners]
       .filter((b) => b.visible !== false)
-      .sort((a, b) => a.order - b.order);
+      .sort((a, b) => {
+        const tDiff = (b.createdAt ?? 0) - (a.createdAt ?? 0);
+        if (tDiff !== 0) return tDiff;
+        return a.order - b.order;
+      });
 
     const visibleVideos = [...remoteVideos]
       .filter((v) => v.visible !== false)
-      .sort((a, b) => a.order - b.order);
+      .sort((a, b) => {
+        const tDiff = (b.createdAt ?? 0) - (a.createdAt ?? 0);
+        if (tDiff !== 0) return tDiff;
+        return a.order - b.order;
+      });
 
     const subjectMap = new Map<string, Subject>();
     const nameToId = new Map<string, string>();
     const subjectClassMap = new Map<string, { className?: string; classId?: string }>();
+    const chapterTimestamps: Record<string, number> = {};
+
+    const recordChapterTime = (subId: string, chName: string, ts: number) => {
+      if (!chName) return;
+      const key = `${subId}::${chName.toLowerCase()}`;
+      if (!chapterTimestamps[key] || ts > chapterTimestamps[key]) {
+        chapterTimestamps[key] = ts;
+      }
+    };
 
     const upsertSubject = (sub: Subject) => {
       const normName = sub.name.trim().toLowerCase();
@@ -885,12 +1103,14 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             mergedChapters.push(c);
           }
         });
+        const maxCreated = Math.max(prev.createdAt ?? 0, sub.createdAt ?? 0);
         subjectMap.set(existingId, {
           ...prev,
           description: sub.description || prev.description,
           color: sub.color || prev.color,
           className: sub.className || prev.className,
           classId: sub.classId || prev.classId,
+          createdAt: maxCreated,
           chapters: mergedChapters,
         });
         if (sub.className || sub.classId) {
@@ -908,15 +1128,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
     };
 
-    // 1. Built-in subjects
-    STARTER_SUBJECTS.forEach((s) => upsertSubject({ ...s, chapters: [...s.chapters] }));
-    // 2. Firestore subjects
+    // Firestore subjects + student local custom subjects
     remoteSubjects.forEach((s) => upsertSubject(s));
-    // 3. Student's local custom subjects
     localData.customSubjects.forEach((s) => upsertSubject(s));
 
-    // Merge Firestore chapters into matching subjects
-    remoteChapters.forEach((ch) => {
+    // Sort remote chapters newest first and merge into subjects
+    const sortedChapters = [...remoteChapters].sort((a, b) => b.createdAt - a.createdAt);
+    sortedChapters.forEach((ch) => {
       let targetId: string | undefined;
       if (ch.subjectId && nameToId.has(ch.subjectId.toLowerCase())) {
         targetId = nameToId.get(ch.subjectId.toLowerCase());
@@ -930,8 +1148,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           chapters: [ch.name],
           className: ch.className,
           classId: ch.classId,
+          createdAt: ch.createdAt,
           color: 'indigo',
         });
+        recordChapterTime(createdId, ch.name, ch.createdAt);
         return;
       }
       if (targetId && subjectMap.has(targetId)) {
@@ -939,15 +1159,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         if (!sub.chapters.some((c) => c.toLowerCase() === ch.name.toLowerCase())) {
           sub.chapters.push(ch.name);
         }
+        if ((ch.createdAt ?? 0) > (sub.createdAt ?? 0)) {
+          sub.createdAt = ch.createdAt;
+        }
+        recordChapterTime(targetId, ch.name, ch.createdAt);
       }
     });
 
-    // Parse Firestore questions and resolve their subject IDs
+    // Parse Firestore questions and sort newest first
     const remoteQuestions = remoteRawQuestions
       .map((item) => parseRemoteQuestion(item.id, item.data, nameToId, subjectClassMap))
-      .filter((q): q is Question => q !== null);
+      .filter((q): q is Question => q !== null)
+      .sort((a, b) => b.createdAt - a.createdAt);
 
-    // Ensure any newly referenced subjects/chapters from remote questions appear in subjects
     remoteQuestions.forEach((q) => {
       if (!subjectMap.has(q.subjectId)) {
         upsertSubject({
@@ -956,18 +1180,22 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           chapters: q.chapter ? [q.chapter] : ['General'],
           className: q.className,
           classId: q.classId,
+          createdAt: q.createdAt,
           color: 'cyan',
         });
-      } else if (q.chapter) {
+      } else {
         const sub = subjectMap.get(q.subjectId)!;
-        if (!sub.chapters.some((c) => c.toLowerCase() === q.chapter.toLowerCase())) {
+        if (q.chapter && !sub.chapters.some((c) => c.toLowerCase() === q.chapter.toLowerCase())) {
           sub.chapters.push(q.chapter);
         }
+        if (q.createdAt > (sub.createdAt ?? 0)) {
+          sub.createdAt = q.createdAt;
+        }
       }
+      recordChapterTime(q.subjectId, q.chapter || 'General', q.createdAt);
     });
 
-    // Merge & deduplicate questions by normalized question text:
-    // Priority: Firestore remote questions -> Student local custom questions -> 80 starter fallback questions
+    // Merge & deduplicate questions sorted newest first (Firestore -> student local)
     const qByKey = new Map<string, Question>();
     const addIfUnique = (q: Question) => {
       const key = normalizeQuestionKey(q.text);
@@ -978,10 +1206,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     };
 
     remoteQuestions.forEach(addIfUnique);
-    localData.customQuestions.forEach(addIfUnique);
-    starterQuestions.forEach(addIfUnique);
+    [...localData.customQuestions]
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .forEach(addIfUnique);
 
-    // Parse & dedup Firestore testSets
+    const sortedQuestions = Array.from(qByKey.values()).sort((a, b) => b.createdAt - a.createdAt);
+
+    // Sort chapters inside every subject newest first
+    const sortedSubjects = Array.from(subjectMap.values())
+      .map((sub) => ({
+        ...sub,
+        chapters: [...sub.chapters].sort((ca, cb) => {
+          const ta = chapterTimestamps[`${sub.id}::${ca.toLowerCase()}`] ?? 0;
+          const tb = chapterTimestamps[`${sub.id}::${cb.toLowerCase()}`] ?? 0;
+          return tb - ta;
+        }),
+      }))
+      .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+
+    // Parse & dedup Firestore testSets sorted newest first
     const testSetMap = new Map<string, CustomTestSet>();
     const seenTestNames = new Set<string>();
     remoteRawTestSets.forEach((item) => {
@@ -993,14 +1236,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         seenTestNames.add(key);
       }
     });
+    const sortedTestSets = Array.from(testSetMap.values()).sort(
+      (a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)
+    );
 
     return {
       classes: visibleClasses,
       banners: visibleBanners,
       videos: visibleVideos,
-      subjects: Array.from(subjectMap.values()),
-      questions: Array.from(qByKey.values()),
-      customTestSets: Array.from(testSetMap.values()),
+      subjects: sortedSubjects,
+      questions: sortedQuestions,
+      remoteQuestions,
+      customTestSets: sortedTestSets,
+      chapterTimestamps,
     };
   }, [
     remoteClasses,
@@ -1012,8 +1260,203 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     remoteRawTestSets,
     localData.customSubjects,
     localData.customQuestions,
-    starterQuestions,
   ]);
+
+  // Determine globally active classId: honor localStorage if valid in Firestore classes; else default to class with most questions / Class 12 Arts
+  const selectedClassId = useMemo(() => {
+    if (mergedData.classes.length === 0) return '';
+    if (savedClassId) {
+      const match = mergedData.classes.find(
+        (c) => c.id === savedClassId || normalizeClassKey(c.name) === normalizeClassKey(savedClassId)
+      );
+      if (match) return match.id;
+    }
+    return pickDefaultClassId(mergedData.classes, mergedData.questions);
+  }, [mergedData.classes, mergedData.questions, savedClassId]);
+
+  const selectedClass = useMemo(
+    () => mergedData.classes.find((c) => c.id === selectedClassId),
+    [mergedData.classes, selectedClassId]
+  );
+
+  // Sync default auto-selected class to localStorage once classes load if nothing saved yet
+  useEffect(() => {
+    if (selectedClassId && !savedClassId) {
+      try {
+        localStorage.setItem(SELECTED_CLASS_KEY, selectedClassId);
+      } catch {
+        // ignore
+      }
+    }
+  }, [selectedClassId, savedClassId]);
+
+  const selectClass = useCallback((classId: string) => {
+    setSavedClassId(classId);
+    try {
+      localStorage.setItem(SELECTED_CLASS_KEY, classId);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  // Derive notifications strictly from Firestore items (questions/videos/banners/testSets), newest first
+  const notifications = useMemo<AppNotification[]>(() => {
+    const items: AppNotification[] = [];
+    const seenSet = new Set(notifSeenState.seenIds);
+
+    const resolveTargetClass = (obj: { classId?: string; className?: string }) => {
+      const matched = mergedData.classes.find((c) => doesItemMatchClass(obj, c));
+      return {
+        classId: matched?.id,
+        className: matched?.name || obj.className,
+      };
+    };
+
+    mergedData.remoteQuestions.slice(0, 60).forEach((q) => {
+      if (!q.createdAt) return;
+      const id = `question:${q.id}`;
+      const target = resolveTargetClass(q);
+      const isUnread = !seenSet.has(id) && q.createdAt > notifSeenState.lastSeenAt;
+      items.push({
+        id,
+        kind: 'question',
+        title: `Question (${q.chapter}): ${q.text}`,
+        classId: target.classId,
+        className: target.className,
+        targetTab: 'questions',
+        createdAt: q.createdAt,
+        isUnread,
+      });
+    });
+
+    mergedData.videos.slice(0, 40).forEach((v) => {
+      const ts = v.createdAt || 0;
+      if (!ts) return;
+      const id = `video:${v.id}`;
+      const target = resolveTargetClass(v);
+      const isUnread = !seenSet.has(id) && ts > notifSeenState.lastSeenAt;
+      items.push({
+        id,
+        kind: 'video',
+        title: `Video: ${v.title}`,
+        classId: target.classId,
+        className: target.className,
+        targetTab: 'videos',
+        createdAt: ts,
+        isUnread,
+      });
+    });
+
+    mergedData.banners.slice(0, 20).forEach((b) => {
+      const ts = b.createdAt || 0;
+      if (!ts) return;
+      const id = `banner:${b.id}`;
+      const target = resolveTargetClass(b);
+      const isUnread = !seenSet.has(id) && ts > notifSeenState.lastSeenAt;
+      items.push({
+        id,
+        kind: 'banner',
+        title: `Update: ${b.title}`,
+        classId: target.classId,
+        className: target.className,
+        targetTab: 'questions',
+        createdAt: ts,
+        isUnread,
+      });
+    });
+
+    mergedData.customTestSets.slice(0, 30).forEach((tsItem) => {
+      const ts = tsItem.createdAt || 0;
+      if (!ts) return;
+      const id = `testSet:${tsItem.id}`;
+      const target = resolveTargetClass(tsItem);
+      const isUnread = !seenSet.has(id) && ts > notifSeenState.lastSeenAt;
+      items.push({
+        id,
+        kind: 'testSet',
+        title: `Test Set: ${tsItem.name}`,
+        classId: target.classId,
+        className: target.className,
+        targetTab: 'test',
+        createdAt: ts,
+        isUnread,
+      });
+    });
+
+    items.sort((a, b) => b.createdAt - a.createdAt);
+    return items.slice(0, 40);
+  }, [
+    mergedData.remoteQuestions,
+    mergedData.videos,
+    mergedData.banners,
+    mergedData.customTestSets,
+    mergedData.classes,
+    notifSeenState,
+  ]);
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => n.isUnread).length,
+    [notifications]
+  );
+
+  // Show optional browser notification when brand new Firestore item arrives live while app is open
+  useEffect(() => {
+    if (syncStatus.state !== 'live') return;
+    if (!initialSnapDoneRef.current) {
+      if (notifications.length > 0 || syncStatus.lastSyncedAt !== null) {
+        prevNotifIdsRef.current = new Set(notifications.map((n) => n.id));
+        initialSnapDoneRef.current = true;
+      }
+      return;
+    }
+
+    const newlyAdded = notifications.filter((n) => !prevNotifIdsRef.current.has(n.id) && n.isUnread);
+    prevNotifIdsRef.current = new Set(notifications.map((n) => n.id));
+
+    if (
+      newlyAdded.length > 0 &&
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted'
+    ) {
+      const first = newlyAdded[0];
+      try {
+        new Notification('SMART TEST AI', {
+          body: first.className ? `${first.className} — ${first.title}` : first.title,
+        });
+      } catch {
+        // ignore browser notification runtime errors
+      }
+    }
+  }, [notifications, syncStatus.state, syncStatus.lastSyncedAt]);
+
+  const markNotificationsRead = useCallback(() => {
+    const newestTs = notifications.reduce((max, n) => Math.max(max, n.createdAt), Date.now());
+    const ids = notifications.map((n) => n.id);
+    setNotifSeenState((prev) => ({
+      lastSeenAt: Math.max(prev.lastSeenAt, newestTs),
+      seenIds: Array.from(new Set([...ids, ...prev.seenIds])).slice(0, 300),
+    }));
+  }, [notifications]);
+
+  const requestBrowserNotifications = useCallback(async () => {
+    if (typeof window === 'undefined' || !('Notification' in window)) {
+      setBrowserNotifPermission('unsupported');
+      pushToast('info', 'Browser notifications are unavailable here. The in-app bell badge stays active.');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      setBrowserNotifPermission(perm);
+      if (perm === 'granted') {
+        pushToast('success', 'Browser notifications enabled.');
+      } else {
+        pushToast('info', 'Permission not granted. In-app bell alerts still work.');
+      }
+    } catch {
+      pushToast('info', 'Could not request permission. In-app bell alerts still work.');
+    }
+  }, [pushToast]);
 
   const store = useMemo<StoreView>(
     () => ({
@@ -1049,19 +1492,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }));
   }, []);
 
-  // Local-only custom subject creation for student
   const addSubject = useCallback((subject: Omit<Subject, 'id'>): Subject => {
     const newSub: Subject = {
       ...subject,
       id: `${slugifySubject(subject.name)}-${uid('s').slice(-4)}`,
       chapters: subject.chapters.length > 0 ? subject.chapters : ['General'],
+      createdAt: Date.now(),
       isStarter: false,
     };
-    setLocalData((prev) => ({ ...prev, customSubjects: [...prev.customSubjects, newSub] }));
+    setLocalData((prev) => ({ ...prev, customSubjects: [newSub, ...prev.customSubjects] }));
     return newSub;
   }, []);
 
-  // Local-only custom question saving for student (Upload Paper / AI Generator)
   const addQuestionsBulk = useCallback((qs: Array<Omit<Question, 'id' | 'createdAt' | 'updatedAt'>>): number => {
     if (qs.length === 0) return 0;
     const now = Date.now();
@@ -1165,6 +1607,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const value = useMemo<StoreContextValue>(
     () => ({
       store,
+      chapterTimestamps: mergedData.chapterTimestamps,
+      selectedClassId,
+      selectedClass,
+      selectClass,
+      notifications,
+      unreadNotifCount,
+      markNotificationsRead,
+      browserNotifPermission,
+      requestBrowserNotifications,
       activeSession,
       aiStatus,
       syncStatus,
@@ -1191,6 +1642,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     }),
     [
       store,
+      mergedData.chapterTimestamps,
+      selectedClassId,
+      selectedClass,
+      selectClass,
+      notifications,
+      unreadNotifCount,
+      markNotificationsRead,
+      browserNotifPermission,
+      requestBrowserNotifications,
       activeSession,
       aiStatus,
       syncStatus,

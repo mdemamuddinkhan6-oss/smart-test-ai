@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Award,
+  BellRing,
   Clock,
   FileText,
   Moon,
@@ -31,7 +32,17 @@ interface ProfileViewProps {
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({ onViewAttempt }) => {
-  const { store, updateProfile, updateSettings, toggleTheme, deleteAttempt, clearHistory, pushToast } = useStore();
+  const {
+    store,
+    browserNotifPermission,
+    requestBrowserNotifications,
+    updateProfile,
+    updateSettings,
+    toggleTheme,
+    deleteAttempt,
+    clearHistory,
+    pushToast,
+  } = useStore();
   const [name, setName] = useState(store.profile.name);
   const [targetExam, setTargetExam] = useState(store.profile.targetExam);
   const [preferredLanguage, setPreferredLanguage] = useState<Language>(store.profile.preferredLanguage);
@@ -283,6 +294,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({ onViewAttempt }) => {
             >
               {store.settings.backgroundMusicEnabled ? 'ON' : 'OFF'}
             </button>
+          </div>
+
+          <div className="flex items-center justify-between py-2 border-b border-slate-200/70 dark:border-slate-800 gap-3">
+            <div className="min-w-0">
+              <div className="text-sm font-medium text-slate-900 dark:text-white flex items-center gap-1.5">
+                <BellRing className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                <span>Browser Notifications</span>
+              </div>
+              <div className="text-xs text-slate-500">
+                In-app bell works always; closed-app background push is not guaranteed.
+              </div>
+            </div>
+            {browserNotifPermission === 'granted' ? (
+              <span className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-emerald-600/15 text-emerald-700 dark:text-emerald-300 shrink-0">
+                Enabled
+              </span>
+            ) : browserNotifPermission === 'unsupported' ? (
+              <span className="px-3 py-1.5 rounded-xl text-xs font-medium bg-slate-200 dark:bg-slate-800 text-slate-500 shrink-0">
+                In-App Only
+              </span>
+            ) : (
+              <button
+                type="button"
+                onClick={requestBrowserNotifications}
+                className="px-3 py-1.5 rounded-xl text-xs font-semibold text-white bg-blue-600 hover:bg-blue-500 transition-colors shrink-0 whitespace-nowrap"
+              >
+                {browserNotifPermission === 'denied' ? 'Blocked' : 'Enable'}
+              </button>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">

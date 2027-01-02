@@ -150,7 +150,7 @@ export async function generateClassPdfDownload(opts: ClassPdfOptions): Promise<s
   ctx.font = `500 20px ${FONT_STACK}`;
   const metaLine = `${sorted.length} Questions  •  ${
     opts.includeAnswers ? 'With Answers & Explanations' : 'Practice Sheet (Questions Only)'
-  }${opts.isStarterFallback ? '  •  Mixed Starter Bank' : ''}`;
+  }`;
   ctx.fillText(metaLine, MARGIN_X + 28, y + 104);
 
   y += headerH + 34;

@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   FileUp,
@@ -32,11 +32,17 @@ export const UploadPaperView: React.FC<UploadPaperViewProps> = ({ onNavigate }) 
   const [uploadedNames, setUploadedNames] = useState<string[]>([]);
   const [rawText, setRawText] = useState('');
   const [drafts, setDrafts] = useState<ParsedDraftQuestion[]>([]);
-  const [subjectId, setSubjectId] = useState<string>(store.subjects[0]?.id ?? 'general-knowledge');
+  const [subjectId, setSubjectId] = useState<string>(store.subjects[0]?.id ?? 'general');
   const [chapter, setChapter] = useState('Uploaded Paper');
   const [testMode, setTestMode] = useState<TestMode>('practice');
   const [timerMinutes, setTimerMinutes] = useState(20);
   const [paperTitle, setPaperTitle] = useState('Uploaded Question Paper');
+
+  useEffect(() => {
+    if (store.subjects.length > 0 && !store.subjects.some((s) => s.id === subjectId)) {
+      setSubjectId(store.subjects[0].id);
+    }
+  }, [store.subjects, subjectId]);
 
   const handleFiles = async (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -366,9 +372,13 @@ export const UploadPaperView: React.FC<UploadPaperViewProps> = ({ onNavigate }) 
                   onChange={(e) => setSubjectId(e.target.value)}
                   className="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
                 >
-                  {store.subjects.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
+                  {store.subjects.length === 0 ? (
+                    <option value="general">General</option>
+                  ) : (
+                    store.subjects.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))
+                  )}
                 </select>
               </div>
               <div>

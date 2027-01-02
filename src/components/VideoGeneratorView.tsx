@@ -15,14 +15,15 @@ import {
   Volume2,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { doesItemMatchClass } from '../data/seedClasses';
 import type { Question } from '../types';
 import { stopSpeaking } from '../utils/audio';
+import { doesItemMatchClass } from '../utils/classHelpers';
 import { uid } from '../utils/crypto';
 import { OPTION_LETTERS } from '../utils/testHelpers';
 import {
-  fetchGeminiCharonClip,
+  fetchGeminiCharonClipCached,
   playSoftCueChime,
+  runTasksWithConcurrency,
   startBackgroundMusicPad,
   type DecodedClip,
 } from '../utils/videoAudio';
@@ -39,7 +40,7 @@ interface VideoGeneratorViewProps {
 }
 
 type AspectMode = '9:16' | '16:9';
-type CountChoice = '3' | '10' | '20' | 'all';
+type CountChoice = '3' | '10' | '20' | 'custom' | 'all';
 
 const PART_SIZE = 20;
 const FONT_STACK = "'Noto Sans Devanagari', 'Inter', system-ui, sans-serif";
@@ -420,13 +421,14 @@ function drawQuestionScene(
   drawCaptionBar(ctx, w, h, params.caption, vertical);
 }
 
-export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({ initialClassId = 'all' }) => {
-  const { store, aiStatus, updateSettings, pushToast } = useStore();
+export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({ initialClassId }) => {
+  const { store, selectedClassId, aiStatus, updateSettings, pushToast } = useStore();
 
-  const [classId, setClassId] = useState<string>(initialClassId || 'all');
+  const [classId, setClassId] = useState<string>(initialClassId && initialClassId !== 'all' ? initialClassId : selectedClassId || 'all');
   const [subjectId, setSubjectId] = useState<string>('all');
   const [chapter, setChapter] = useState<string>('all');
   const [countChoice, setCountChoice] = useState<CountChoice>('3');
+  const [customCount, setCustomCount] = useState<number>(15);
   const [partIndex, setPartIndex] = useState<number>(0);
   const [aspectRatio, setAspectRatio] = useState<AspectMode>('9:16');
 
@@ -443,6 +445,13 @@ export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({ initialC
 
   const previewCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const userChangedClassRef = useRef(false);
+
+  useEffect(() => {
+    if (!userChangedClassRef.current && classId === 'all' && selectedClassId) {
+      setClassId(selectedClassId);
+    }
+  }, [selectedClassId, classId]);
 
   const loadLibrary = useCallback(async () => {
     const items = await listVideosFromDb();
@@ -498,25 +507,32 @@ export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({ initialC
   }, [classQuestions, subjectId]);
 
   const matchingQuestions = useMemo(() => {
-    return classQuestions.filter((q) => {
-      if (subjectId !== 'all' && q.subjectId !== subjectId) return false;
-      if (chapter !== 'all' && q.chapter !== chapter) return false;
-      return true;
-    });
+    return classQuestions
+      .filter((q) => {
+        if (subjectId !== 'all' && q.subjectId !== subjectId) return false;
+        if (chapter !== 'all' && q.chapter !== chapter) return false;
+        return true;
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
   }, [classQuestions, subjectId, chapter]);
 
   const parts = useMemo(() => {
     if (countChoice !== 'all') {
-      const n = Number(countChoice);
-      const slice = matchingQuestions.slice(0, n);
-      return slice.length > 0 ? [slice] : [];
+      const targetN = countChoice === 'custom' ? Math.max(1, customCount) : Number(countChoice);
+      const slice = matchingQuestions.slice(0, targetN);
+      if (slice.length === 0) return [];
+      const chunks: Question[][] = [];
+      for (let i = 0; i < slice.length; i += PART_SIZE) {
+        chunks.push(slice.slice(i, i + PART_SIZE));
+      }
+      return chunks;
     }
     const chunks: Question[][] = [];
     for (let i = 0; i < matchingQuestions.length; i += PART_SIZE) {
       chunks.push(matchingQuestions.slice(i, i + PART_SIZE));
     }
     return chunks;
-  }, [matchingQuestions, countChoice]);
+  }, [matchingQuestions, countChoice, customCount]);
 
   const safePartIndex = partIndex >= parts.length ? 0 : partIndex;
   const activeQuestions = parts[safePartIndex] ?? [];
@@ -613,14 +629,13 @@ export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({ initialC
     let canvasStream: MediaStream | null = null;
 
     try {
-      // Probe & preload Gemini Charon TTS clips (sequential with progress so server is not overwhelmed)
+      // Probe title clip first, then fetch all Q + Answer Charon audio clips in parallel (with cache)
       const qAudioClips: Array<{ qClip: DecodedClip | null; ansClip: DecodedClip | null }> = [];
       let detectedVoiceLabel = 'Voice: Browser Hindi (fallback)';
 
-      // Probe first clip (title / Q1)
       setProgressLabel('Checking Gemini Charon voiceover…');
       const titleSpeechText = `${classLabel} ${subjectLabel}. ${activeQuestions.length} महत्वपूर्ण प्रश्न।`;
-      const titleRes = await fetchGeminiCharonClip(
+      const titleRes = await fetchGeminiCharonClipCached(
         audioCtx,
         titleSpeechText,
         activeQuestions[0]?.language || 'Hindi',
@@ -632,27 +647,30 @@ export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({ initialC
         detectedVoiceLabel = 'Voice: Gemini Charon';
         setActiveVoiceLabel('Voice: Gemini Charon');
 
-        for (let i = 0; i < activeQuestions.length; i++) {
-          if (controller.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-          const q = activeQuestions[i];
-          setProgressLabel(`Generating Charon voice for Q${i + 1}/${activeQuestions.length}…`);
-          setProgressPct(Math.round(5 + (i / activeQuestions.length) * 35));
-
+        const tasks = activeQuestions.map((q, i) => async () => {
           const qTextToSpeak = `प्रश्न ${i + 1}. ${q.text} विकल्प A, ${q.options[0]}. विकल्प B, ${q.options[1]}. विकल्प C, ${q.options[2]}. विकल्प D, ${q.options[3]}.`;
-          const qClipRes = await fetchGeminiCharonClip(audioCtx, qTextToSpeak, q.language, controller.signal);
-
           const ansLetter = q.correctIndex >= 0 ? OPTION_LETTERS[q.correctIndex] : '';
           const ansText =
             q.correctIndex >= 0 && !q.needsVerify
               ? `सही उत्तर है विकल्प ${ansLetter}, ${q.options[q.correctIndex]}. ${q.explanation || ''}`
               : `कृपया उत्तर सत्यापित करें। ${q.explanation || ''}`;
-          const ansClipRes = await fetchGeminiCharonClip(audioCtx, ansText, q.language, controller.signal);
 
-          qAudioClips.push({ qClip: qClipRes.clip, ansClip: ansClipRes.clip });
-        }
+          const [qClipRes, ansClipRes] = await Promise.all([
+            fetchGeminiCharonClipCached(audioCtx, qTextToSpeak, q.language, controller.signal),
+            fetchGeminiCharonClipCached(audioCtx, ansText, q.language, controller.signal),
+          ]);
+          return { qClip: qClipRes.clip, ansClip: ansClipRes.clip };
+        });
+
+        setProgressLabel(`Fetching Charon voiceovers (parallel cache)…`);
+        const parallelResults = await runTasksWithConcurrency(tasks, 4, controller.signal, (done, total) => {
+          setProgressLabel(`Preparing Charon voice ${done}/${total}…`);
+          setProgressPct(Math.round(5 + (done / total) * 35));
+        });
+        qAudioClips.push(...parallelResults);
       } else {
         detectedVoiceLabel = 'No embedded voice on static hosting — captions included';
-        setActiveVoiceLabel('Voice: Browser Hindi (fallback) · Video: Captions only');
+        setActiveVoiceLabel('Voice: Browser Hindi (fallback) · Captions only');
       }
 
       if (store.settings.backgroundMusicEnabled) {
@@ -915,6 +933,7 @@ export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({ initialC
                 disabled={generating}
                 value={classId}
                 onChange={(e) => {
+                  userChangedClassRef.current = true;
                   setClassId(e.target.value);
                   setSubjectId('all');
                   setChapter('all');
@@ -983,11 +1002,12 @@ export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({ initialC
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Questions ({matchingQuestions.length} available)
               </label>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-5 gap-1.5">
                 {([
                   { id: '3', label: '3 Test' },
                   { id: '10', label: '10' },
                   { id: '20', label: '20' },
+                  { id: 'custom', label: 'Custom' },
                   { id: 'all', label: 'All' },
                 ] as const).map((item) => (
                   <button
@@ -998,7 +1018,7 @@ export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({ initialC
                       setCountChoice(item.id);
                       setPartIndex(0);
                     }}
-                    className={`py-2 rounded-xl text-xs font-semibold border transition-colors ${
+                    className={`py-2 px-1 rounded-xl text-xs font-semibold border transition-colors ${
                       countChoice === item.id
                         ? 'bg-blue-600 text-white border-blue-600'
                         : 'bg-slate-50 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700'
@@ -1008,6 +1028,25 @@ export const VideoGeneratorView: React.FC<VideoGeneratorViewProps> = ({ initialC
                   </button>
                 ))}
               </div>
+              {countChoice === 'custom' && (
+                <div className="mt-2 flex items-center gap-2">
+                  <label className="text-xs text-slate-600 dark:text-slate-400 whitespace-nowrap">
+                    Custom count:
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={Math.max(200, matchingQuestions.length)}
+                    disabled={generating}
+                    value={customCount}
+                    onChange={(e) => {
+                      setCustomCount(Math.max(1, Math.min(500, Number(e.target.value) || 1)));
+                      setPartIndex(0);
+                    }}
+                    className="w-24 px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono-num text-slate-900 dark:text-white"
+                  />
+                </div>
+              )}
             </div>
 
             <div>

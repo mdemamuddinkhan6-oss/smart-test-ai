@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   FileUp,
@@ -24,7 +24,7 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({ onNavigate }) 
   const { store, aiStatus, refreshAiStatus, startSession, addQuestionsBulk, pushToast } = useStore();
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const [subjectId, setSubjectId] = useState<string>(store.subjects[0]?.id ?? 'general-knowledge');
+  const [subjectId, setSubjectId] = useState<string>(store.subjects[0]?.id ?? 'general');
   const [chapter, setChapter] = useState<string>('');
   const [difficulty, setDifficulty] = useState<'Mixed' | Difficulty>('Medium');
   const [language, setLanguage] = useState<Language>(store.profile.preferredLanguage);
@@ -34,6 +34,12 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({ onNavigate }) 
   const [uploading, setUploading] = useState<boolean>(false);
   const [generated, setGenerated] = useState<ParsedDraftQuestion[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (store.subjects.length > 0 && !store.subjects.some((s) => s.id === subjectId)) {
+      setSubjectId(store.subjects[0].id);
+    }
+  }, [store.subjects, subjectId]);
 
   const selectedSubject = store.subjects.find((s) => s.id === subjectId);
 
@@ -231,9 +237,13 @@ export const AiGeneratorView: React.FC<AiGeneratorViewProps> = ({ onNavigate }) 
               onChange={(e) => setSubjectId(e.target.value)}
               className="w-full px-3 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white"
             >
-              {store.subjects.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
+              {store.subjects.length === 0 ? (
+                <option value="general">General</option>
+              ) : (
+                store.subjects.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))
+              )}
             </select>
           </div>
 

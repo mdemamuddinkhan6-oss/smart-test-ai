@@ -12,6 +12,7 @@ export interface ClassItem {
   visible: boolean;
   color?: string;
   iconKey?: string;
+  createdAt?: number;
   isStarter?: boolean;
 }
 
@@ -25,6 +26,7 @@ export interface BannerItem {
   classId?: string;
   order: number;
   visible: boolean;
+  createdAt?: number;
 }
 
 export interface VideoItem {
@@ -39,6 +41,7 @@ export interface VideoItem {
   youtubeUrl?: string;
   order: number;
   visible: boolean;
+  createdAt?: number;
 }
 
 export interface Subject {
@@ -49,6 +52,7 @@ export interface Subject {
   color: string;
   className?: string;
   classId?: string;
+  createdAt?: number;
   isStarter?: boolean;
 }
 
@@ -228,6 +232,19 @@ export interface ParsedDraftQuestion {
   needsVerify?: boolean;
   issues: string[];
   rawSource?: string;
+}
+
+export type ClassTab = 'questions' | 'test' | 'videos' | 'pdf';
+
+export interface AppNotification {
+  id: string;
+  kind: 'question' | 'video' | 'banner' | 'testSet';
+  title: string;
+  className?: string;
+  classId?: string;
+  targetTab: ClassTab;
+  createdAt: number;
+  isUnread: boolean;
 }
 
 export type AppView =

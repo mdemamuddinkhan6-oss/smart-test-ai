@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Clock,
@@ -10,8 +10,8 @@ import {
   Zap,
 } from 'lucide-react';
 import { useStore } from '../context/StoreContext';
-import { doesItemMatchClass } from '../data/seedClasses';
 import type { AppView, Difficulty, Language, Question, TestMode } from '../types';
+import { doesItemMatchClass } from '../utils/classHelpers';
 import { uid } from '../utils/crypto';
 import { createTestSession } from '../utils/testHelpers';
 
@@ -28,9 +28,9 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
   initialSubjectId = 'all',
   onNavigate,
 }) => {
-  const { store, aiStatus, startSession, addSubject, addQuestionsBulk, pushToast } = useStore();
+  const { store, selectedClassId, aiStatus, startSession, addSubject, addQuestionsBulk, pushToast } = useStore();
 
-  const [classId, setClassId] = useState<string>(initialClassId || 'all');
+  const [classId, setClassId] = useState<string>(initialClassId && initialClassId !== 'all' ? initialClassId : selectedClassId || 'all');
   const [subjectId, setSubjectId] = useState<string>(initialSubjectId || 'all');
   const [chapter, setChapter] = useState<string>('all');
   const [difficulty, setDifficulty] = useState<'All' | Difficulty>('All');
@@ -46,21 +46,34 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
   // Shortfall modal state
   const [shortfallOpen, setShortfallOpen] = useState(false);
   const [generatingMissing, setGeneratingMissing] = useState(false);
+  const userChangedClassRef = useRef(false);
+
+  useEffect(() => {
+    if (!userChangedClassRef.current && classId === 'all' && selectedClassId) {
+      setClassId(selectedClassId);
+    }
+  }, [selectedClassId, classId]);
 
   const selectedClass = useMemo(
     () => (classId === 'all' ? undefined : store.classes.find((c) => c.id === classId)),
     [store.classes, classId]
   );
 
-  const selectedSubject = useMemo(
-    () => store.subjects.find((s) => s.id === subjectId),
-    [store.subjects, subjectId]
-  );
-
   const classScopedQuestions = useMemo(() => {
     if (!selectedClass) return store.questions;
     return store.questions.filter((q) => doesItemMatchClass(q, selectedClass));
   }, [store.questions, selectedClass]);
+
+  const scopedSubjects = useMemo(() => {
+    if (!selectedClass) return store.subjects;
+    const ids = new Set(classScopedQuestions.map((q) => q.subjectId));
+    return store.subjects.filter((s) => doesItemMatchClass(s, selectedClass) || ids.has(s.id));
+  }, [store.subjects, classScopedQuestions, selectedClass]);
+
+  const selectedSubject = useMemo(
+    () => scopedSubjects.find((s) => s.id === subjectId) ?? store.subjects.find((s) => s.id === subjectId),
+    [scopedSubjects, store.subjects, subjectId]
+  );
 
   const matchingQuestions = useMemo(() => {
     return classScopedQuestions.filter((q) => {
@@ -143,7 +156,7 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
         return;
       }
 
-      const fallbackSubjectId = selectedSubject?.id ?? store.subjects[0]?.id ?? 'general-knowledge';
+      const fallbackSubjectId = selectedSubject?.id ?? scopedSubjects[0]?.id ?? 'general';
       const newItems = (data.questions as Array<{
         text: string;
         options: [string, string, string, string];
@@ -223,7 +236,9 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
             <select
               value={classId}
               onChange={(e) => {
+                userChangedClassRef.current = true;
                 setClassId(e.target.value);
+                setSubjectId('all');
                 setChapter('all');
               }}
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
@@ -263,7 +278,7 @@ export const StartTestView: React.FC<StartTestViewProps> = ({
               className="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-700 text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40"
             >
               <option value="all">All Subjects ({classScopedQuestions.length} Qs)</option>
-              {store.subjects.map((s) => {
+              {scopedSubjects.map((s) => {
                 const n = classScopedQuestions.filter((q) => q.subjectId === s.id).length;
                 return (
                   <option key={s.id} value={s.id}>

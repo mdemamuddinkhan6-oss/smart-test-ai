@@ -150,6 +150,115 @@ export async function fetchGeminiCharonClip(
   }
 }
 
+interface CachedRawAudio {
+  wavBytes: ArrayBuffer;
+  voiceLabel: string;
+}
+
+const rawTtsCache = new Map<string, CachedRawAudio>();
+
+export async function fetchGeminiCharonClipCached(
+  ctx: AudioContext,
+  text: string,
+  language: 'Hindi' | 'English',
+  signal?: AbortSignal
+): Promise<TtsClipResult> {
+  const key = `${language}::${text.trim()}`;
+  const cached = rawTtsCache.get(key);
+  if (cached) {
+    try {
+      const copy = cached.wavBytes.slice(0);
+      const decoded = await ctx.decodeAudioData(copy);
+      const trimmed = trimSilenceFromBuffer(ctx, decoded);
+      const normalized = normalizeAudioBuffer(ctx, trimmed);
+      return {
+        clip: { buffer: normalized, durationSec: normalized.duration },
+        voiceLabel: cached.voiceLabel,
+        serverAvailable: true,
+      };
+    } catch {
+      rawTtsCache.delete(key);
+    }
+  }
+
+  try {
+    const res = await fetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, language }),
+      signal,
+    });
+    const contentType = res.headers.get('content-type') || '';
+    if (!res.ok || !contentType.includes('application/json')) {
+      return {
+        clip: null,
+        voiceLabel: 'Voice: Browser Hindi (fallback)',
+        serverAvailable: false,
+      };
+    }
+    const data = (await res.json()) as { audioBase64?: string; voice?: string };
+    if (!data.audioBase64) {
+      return {
+        clip: null,
+        voiceLabel: 'Voice: Browser Hindi (fallback)',
+        serverAvailable: false,
+      };
+    }
+
+    const rawBytes = base64ToArrayBuffer(data.audioBase64);
+    const voiceLabel = data.voice ? `Voice: ${data.voice}` : 'Voice: Gemini Charon';
+    if (rawTtsCache.size > 120) {
+      const firstKey = rawTtsCache.keys().next().value;
+      if (firstKey) rawTtsCache.delete(firstKey);
+    }
+    rawTtsCache.set(key, { wavBytes: rawBytes.slice(0), voiceLabel });
+
+    const decoded = await ctx.decodeAudioData(rawBytes);
+    const trimmed = trimSilenceFromBuffer(ctx, decoded);
+    const normalized = normalizeAudioBuffer(ctx, trimmed);
+
+    return {
+      clip: { buffer: normalized, durationSec: normalized.duration },
+      voiceLabel,
+      serverAvailable: true,
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+    return {
+      clip: null,
+      voiceLabel: 'Voice: Browser Hindi (fallback)',
+      serverAvailable: false,
+    };
+  }
+}
+
+export async function runTasksWithConcurrency<T>(
+  tasks: Array<() => Promise<T>>,
+  concurrency = 4,
+  signal?: AbortSignal,
+  onStep?: (completed: number, total: number) => void
+): Promise<T[]> {
+  const results = new Array<T>(tasks.length);
+  let nextIdx = 0;
+  let completed = 0;
+
+  const worker = async () => {
+    while (nextIdx < tasks.length) {
+      if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
+      const idx = nextIdx++;
+      results[idx] = await tasks[idx]();
+      completed++;
+      onStep?.(completed, tasks.length);
+    }
+  };
+
+  const workerCount = Math.min(concurrency, Math.max(1, tasks.length));
+  await Promise.all(Array.from({ length: workerCount }, () => worker()));
+  return results;
+}
+
 export interface AmbientMusicController {
   stop: () => void;
 }

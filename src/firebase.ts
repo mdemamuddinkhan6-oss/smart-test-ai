@@ -66,7 +66,7 @@ export async function testFirestoreConnection(): Promise<boolean> {
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Firestore client is offline; using local starter question bank fallback.');
+      console.warn('Firestore client is offline.');
     }
     return false;
   }
